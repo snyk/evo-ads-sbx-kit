@@ -9,7 +9,8 @@ A Docker Sandboxes mixin (`kind: mixin`), requiring **sbx 0.53.0 or later**.
 Earlier releases fail to run the `sbx/claude` agent kit used in the examples
 below (`agent "claude" is already registered`).
 The kit installs whichever Snyk components you request — Agent Scan, Agent
-Guard, and/or Snyk Studio — directly from their public release channels. It
+Guard, and/or Snyk Studio — directly from their public release channels, and
+can route npm, pip and uv through Snyk Dependency Firewall (preview). It
 stages optional corporate certificates, installs the requested components,
 and runs Agent Scan at startup and after a 15-minute pause between attempts.
 There is no dependency on Snyk-internal infrastructure or any tenant-side
@@ -20,17 +21,18 @@ configuration: what gets installed is exactly what you ask for.
 Use the published v3 kit with your agent:
 
 ```bash
-sbx run <agent> --kit sbx/snyk-evo-ads:latest
+sbx run <agent> --kit snyk/snyk-evo-ads:1.2.0
 ```
 
 Credentials are supplied explicitly with `-e`: add `-e SNYK_TOKEN` for
 free-tier Agent Scan, or `-e SNYK_ADS_PUSH_KEY` for enterprise Agent Scan / Agent Guard.
 Select what to install with `-e SNYK_COMPONENTS=scan,guard,studio`, a
-comma-separated list of `scan`, `guard`, and/or `studio`; it defaults to
-`scan` when omitted. See [Components](#components) for details.
+comma-separated list of `scan`, `guard`, `studio`, and/or `firewall`; it
+defaults to `scan` when omitted. See [Components](#components) for details.
 
-**Note:** `sbx/snyk-evo-ads-kit` on Docker Hub is the older Sandbox Kit v2
-build; this repo (v3) is published as `sbx/snyk-evo-ads`.
+**Note:** Snyk publishes this kit as `snyk/snyk-evo-ads` on Docker Hub. The
+older copies under Docker's `sbx/` namespace (`sbx/snyk-evo-ads` and the v2
+`sbx/snyk-evo-ads-kit`) may lag behind this repo; use `snyk/snyk-evo-ads`.
 
 ## Running from a local clone
 
@@ -163,8 +165,8 @@ printf '%s' "$SNYK_TOKEN" | sbx secret set-custom \
 # sbx secret set-custom --host api.snyk.io --env SNYK_DF_TOKEN --ref "op://<vault>/<item>/<field>"
 ```
 
-Then add `firewall` to `SNYK_COMPONENTS` and deny the public registries, so
-packages can only arrive through the firewall:
+Then add `firewall` to `SNYK_COMPONENTS`, pass `SNYK_TENANT_ID`, and deny the
+public registries, so packages can only arrive through the firewall:
 
 ```bash
 sbx run docker.io/sbx/claude:2.1.267 \
@@ -189,6 +191,12 @@ and Studio still install from their public sources during setup; the firewall
 governs every package the agent installs once the sandbox is running. `SNYK_API` moves the
 registry host for other regions, for example `https://api.eu.snyk.io`.
 
+> [!IMPORTANT]
+> Without `SNYK_TENANT_ID`, the firewall step skips its configuration and the
+> install still reports success. Confirm it ran with
+> `sbx exec <sandbox-name> sh -c 'grep -rh snyk-df /var/log/sbx-kits/'`, which
+> should print `snyk-df: npm, pip and uv resolve through ...`, not `skipping`.
+
 The deny flags are per sandbox and can only narrow egress, so they are safe
 under centralized governance. They are passed at creation rather than declared
 by the kit, because a kit-level deny would also apply to sandboxes that do not
@@ -199,6 +207,14 @@ Check a running sandbox with the live probe:
 ```bash
 cp tests/dependency-firewall-probe.sh /tmp/<workspace>/
 sbx exec "<sandbox-name>" bash -lc 'bash /tmp/<workspace>/dependency-firewall-probe.sh'
+```
+
+When the sandbox workspace is this repo, run it in place. The workspace keeps
+its host path inside the sandbox, so let the host shell expand `$PWD` (a `~`
+inside single quotes would expand to `/home/agent` instead):
+
+```bash
+sbx exec "<sandbox-name>" bash -lc "bash $PWD/tests/dependency-firewall-probe.sh"
 ```
 
 System Python in Debian-based agent images is externally managed (PEP 668),
@@ -252,7 +268,7 @@ certificates are supported.
 proxy's CA name):
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 --kit sbx/snyk-evo-ads:latest \
+sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.2.0 \
   -e SNYK_CORP_CA_PEM="$(security find-certificate -a -c "Zscaler Root CA" -p /Library/Keychains/System.keychain)" \
   -e SNYK_TOKEN
 ```
@@ -260,7 +276,7 @@ sbx run docker.io/sbx/claude:2.1.267 --kit sbx/snyk-evo-ads:latest \
 **Linux, from a PEM file**:
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 --kit sbx/snyk-evo-ads:latest \
+sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.2.0 \
   -e SNYK_CORP_CA_PEM="$(cat /path/to/ca.pem)" \
   -e SNYK_TOKEN
 ```
