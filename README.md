@@ -156,6 +156,25 @@ sbx run docker.io/sbx/claude:2.1.267 \
   -e SNYK_API=https://api.example-region.snyk.io
 ```
 
+### AU region (`api.au.snyk.io`)
+
+Pass `-e SNYK_API=https://api.au.snyk.io` at sandbox creation to configure both
+the kit's startup scan and `guard install` for the AU instance (`**.snyk.io` in
+the network allowlist already covers `api.au.snyk.io`). Direct `agent-scan` CLI
+settings for AU:
+
+- Agent Scan, at scan time: `--analysis-url https://api.au.snyk.io/hidden/mcp-scan/analysis-machine?version=2026-07-10`.
+  In v0.6 and later, the CLI forces the `version` query parameter to
+  `2026-07-10`, so only the host matters. Any `--control-server` push URL must
+  also use `api.au.snyk.io`. When run through the Snyk CLI extension
+  (`snyk agent-scan`), the analysis URL comes from the configured Snyk API URL
+  (`SNYK_API=https://api.au.snyk.io`).
+- Agent Guard, at install time: `guard install --url https://api.au.snyk.io`
+  (default `https://api.snyk.io`). Installed hooks keep that URL, and
+  `guard discover` also takes `--url`. With machine identity
+  (`ADS_TOKEN_COMMAND`), the token command receives `--base-url` set to that URL
+  and must also be enrolled against AU.
+
 ## Corporate certificates and network access
 
 ### Do you even need this?
