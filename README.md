@@ -140,12 +140,17 @@ authenticate interactively via `snyk_auth`/`snyk auth` inside the sandbox, or
 you can pass `-e SNYK_TOKEN` alongside `SNYK_COMPONENTS=studio` to
 pre-authenticate it. Never paste credentials into the agent conversation.
 
-### Custom Snyk API base (`SNYK_API`)
+### Regional Snyk API endpoints (`SNYK_API`)
 
-By default Agent Scan and Agent Guard talk to `https://api.snyk.io`. Set `SNYK_API` to
-point them at a different Snyk API base instead — the kit passes it to
-`guard install` as `--url`, and to `scan` as `--analysis-url` with the same
-path Agent Scan uses by default (only the host changes):
+When `SNYK_API` is unset, Agent Scan and Agent Guard use the US default
+(`https://api.snyk.io`). For Snyk regional hosting and data residency, set
+`SNYK_API` to your region's Snyk API URL from
+[Regional hosting and data residency](https://docs.snyk.io/snyk-data-and-governance/regional-hosting-and-data-residency#regional-urls).
+The kit passes it to `guard install --url` and to `scan` `--analysis-url`
+(`${SNYK_API}/hidden/mcp-scan/analysis-machine?version=2026-07-10`), and the
+`**.snyk.io` network allowlist already covers regional `snyk.io` hosts.
+
+For example, to use the AU (`SNYK-AU-01`) instance:
 
 ```bash
 sbx run docker.io/sbx/claude:2.1.267 \
@@ -153,27 +158,8 @@ sbx run docker.io/sbx/claude:2.1.267 \
   --name "$(hostname)-sandbox" \
   -e SNYK_COMPONENTS=scan,guard \
   -e SNYK_ADS_PUSH_KEY \
-  -e SNYK_API=https://api.example-region.snyk.io
+  -e SNYK_API=https://api.au.snyk.io
 ```
-
-### AU region (`api.au.snyk.io`)
-
-Pass `-e SNYK_API=https://api.au.snyk.io` at sandbox creation to configure both
-the kit's startup scan and `guard install` for the AU instance (`**.snyk.io` in
-the network allowlist already covers `api.au.snyk.io`). Direct `agent-scan` CLI
-settings for AU:
-
-- Agent Scan, at scan time: `--analysis-url https://api.au.snyk.io/hidden/mcp-scan/analysis-machine?version=2026-07-10`.
-  In v0.6 and later, the CLI forces the `version` query parameter to
-  `2026-07-10`, so only the host matters. Any `--control-server` push URL must
-  also use `api.au.snyk.io`. When run through the Snyk CLI extension
-  (`snyk agent-scan`), the analysis URL comes from the configured Snyk API URL
-  (`SNYK_API=https://api.au.snyk.io`).
-- Agent Guard, at install time: `guard install --url https://api.au.snyk.io`
-  (default `https://api.snyk.io`). Installed hooks keep that URL, and
-  `guard discover` also takes `--url`. With machine identity
-  (`ADS_TOKEN_COMMAND`), the token command receives `--base-url` set to that URL
-  and must also be enrolled against AU.
 
 ## Corporate certificates and network access
 
