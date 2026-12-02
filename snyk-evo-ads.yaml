@@ -4,7 +4,7 @@ schemaVersion: "3"
 kind: mixin
 displayName: Snyk Evo ADS
 description: "Installs Snyk Agent Scan, Agent Guard, and/or Snyk Studio, and optionally routes npm, pip and uv through Snyk Dependency Firewall, selected via SNYK_COMPONENTS"
-sourceUrl: https://github.com/docker/sbx-kits-contrib/tree/v3/snyk-evo-ads
+sourceUrl: https://github.com/snyk/evo-ads-sbx-kit
 licenses:
   - Apache-2.0
 version: "1.2.0"
