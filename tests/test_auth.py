@@ -553,13 +553,12 @@ class ConfigureFirewallShTests(KitTestCase):
         super().setUp()
         self.npmrc = self.home / 'agent/.npmrc'
         self.profile = self.home / 'sandbox-persistent.sh'
-        self.env.update({'SNYK_DF_NPMRC': str(self.npmrc), 'SNYK_DF_PROFILE': str(self.profile),
-                         'SNYK_DF_TOKEN': ''})
+        self.env.update({'SNYK_DF_NPMRC': str(self.npmrc), 'SNYK_DF_PROFILE': str(self.profile)})
 
     def configure(self, **overrides):
         return self.run_shell('sh "$HOME/.snyk-kit/configure-firewall.sh"', **overrides)
 
-    def test_writes_npm_and_pip_config_for_tenant_using_snyk_token_by_default(self):
+    def test_writes_npm_and_pip_config_for_tenant_using_snyk_token(self):
         result = self.configure(SNYK_TENANT_ID=self.TENANT, SNYK_TOKEN='proxy-managed')
         self.assertEqual(result.returncode, 0, result.stderr)
         registry = f'https://api.snyk.io/hidden/tenants/{self.TENANT}/registry'
@@ -573,34 +572,21 @@ class ConfigureFirewallShTests(KitTestCase):
         self.assertIn(f'@{registry[8:]}/pypi/simple/"', profile)
         self.assertIn('export UV_DEFAULT_INDEX="$PIP_INDEX_URL"', profile)
 
-    def test_uses_snyk_df_token_override_when_set(self):
-        result = self.configure(SNYK_TENANT_ID=self.TENANT,
-                                SNYK_TOKEN='proxy-managed', SNYK_DF_TOKEN='sbx-cs-placeholder')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        registry = f'https://api.snyk.io/hidden/tenants/{self.TENANT}/registry'
-        self.assertIn(f'//{registry[8:]}/npm_portable/:_authToken=${{SNYK_DF_TOKEN}}\n',
-                      self.npmrc.read_text())
-
     def test_never_writes_token_or_sentinel_values(self):
         self.configure(SNYK_TENANT_ID=self.TENANT,
-                       SNYK_TOKEN='sentinel-token-value', SNYK_DF_TOKEN='custom-secret-value')
+                       SNYK_TOKEN='sentinel-token-value', SNYK_DF_TOKEN='legacy-df-value')
         for path in (self.npmrc, self.profile):
             text = path.read_text()
             self.assertNotIn('sentinel-token-value', text)
-            self.assertNotIn('custom-secret-value', text)
+            self.assertNotIn('legacy-df-value', text)
+            self.assertNotIn('SNYK_DF_TOKEN', text)
 
-    def test_profile_resolves_pip_index_from_snyk_token_or_df_override(self):
+    def test_profile_resolves_pip_index_from_snyk_token(self):
         self.configure(SNYK_TENANT_ID=self.TENANT)
         result = self.run_shell(f'. "{self.profile}"; printf "%s|%s" "$PIP_INDEX_URL" "$UV_INDEX_URL"',
-                                SNYK_TOKEN='placeholder-123', SNYK_DF_TOKEN='')
+                                SNYK_TOKEN='placeholder-123', SNYK_DF_TOKEN='placeholder-456')
         index = f'https://snyk:placeholder-123@api.snyk.io/hidden/tenants/{self.TENANT}/registry/pypi/simple/'
         self.assertEqual(result.stdout, f'{index}|{index}')
-
-        override = self.run_shell(f'. "{self.profile}"; printf "%s" "$PIP_INDEX_URL"',
-                                  SNYK_TOKEN='placeholder-123', SNYK_DF_TOKEN='placeholder-456')
-        self.assertEqual(
-            override.stdout,
-            f'https://snyk:placeholder-456@api.snyk.io/hidden/tenants/{self.TENANT}/registry/pypi/simple/')
 
     def test_rerun_replaces_block_and_keeps_other_profile_lines(self):
         self.profile.write_text('unset NPM_CONFIG_PREFIX\n')
@@ -653,11 +639,11 @@ class ConfigureFirewallStepTests(KitTestCase):
         result = self.run_shell(self.script, SNYK_COMPONENTS='firewal')
         self.assertNotEqual(result.returncode, 0)
 
-    def test_declares_df_and_snyk_token_env_inputs(self):
+    def test_declares_firewall_env_inputs(self):
         text = (ROOT / 'snyk-evo-ads.yaml').read_text()
         hook = text.split('description: "Configure Snyk Dependency Firewall"\n', 1)[1].split(
             'command: |', 1)[0]
-        for var in ('SNYK_TOKEN', 'SNYK_DF_TOKEN', 'SNYK_TENANT_ID', 'SNYK_API'):
+        for var in ('SNYK_COMPONENTS', 'SNYK_TOKEN', 'SNYK_ADS_PUSH_KEY', 'SNYK_TENANT_ID', 'SNYK_API'):
             self.assertIn(var, hook)
 
     def test_runs_after_every_other_install_hook(self):

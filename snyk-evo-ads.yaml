@@ -279,7 +279,7 @@ capabilities:
 
         - description: "Configure Snyk Dependency Firewall"
           user: "0"
-          env: [SNYK_COMPONENTS, SNYK_TOKEN, SNYK_DF_TOKEN, SNYK_ADS_PUSH_KEY, SNYK_TENANT_ID, SNYK_API]
+          env: [SNYK_COMPONENTS, SNYK_TOKEN, SNYK_ADS_PUSH_KEY, SNYK_TENANT_ID, SNYK_API]
           command: |
             set -eu
             # Runs last on purpose: the kit's own installs (Studio uses npm)

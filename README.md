@@ -133,9 +133,9 @@ credential still installs the binary, and the corresponding hooks stay inactive
 > credential in the sandbox environment (and in Agent Guard's on-disk hook
 > config); with `sbx secret set`, the sandbox only ever sees a placeholder.
 > Dependency Firewall users who previously ran
-> `sbx secret set-custom --env SNYK_DF_TOKEN` can likewise switch to
-> `sbx secret set snyk` (an existing `SNYK_DF_TOKEN` custom secret continues to
-> work as an override).
+> `sbx secret set-custom --env SNYK_DF_TOKEN` should switch to
+> `sbx secret set snyk` (`SNYK_DF_TOKEN` is no longer read; the `snyk`
+> credential authenticates Dependency Firewall directly).
 
 ### Default: free-tier Agent Scan
 
@@ -227,8 +227,8 @@ sbx run docker.io/sbx/claude:2.1.267 \
 The kit writes `~/.npmrc` (registry `.../registry/npm_portable/`) and
 exports `PIP_INDEX_URL`, `UV_INDEX_URL` and `UV_DEFAULT_INDEX` (index
 `.../registry/pypi/simple/`) in every agent shell. Neither file contains a
-secret: both reference `SNYK_TOKEN` (the proxy-managed placeholder), and an
-optional `SNYK_DF_TOKEN` custom secret overrides it if set. The firewall hook runs after the kit's own installs, so Agent Scan
+secret: both reference `SNYK_TOKEN` (the proxy-managed placeholder from the
+`snyk` service). The firewall hook runs after the kit's own installs, so Agent Scan
 and Studio still install from their public sources during setup; the firewall
 governs every package the agent installs once the sandbox is running. `SNYK_API` moves the
 registry host for other regions, for example `https://api.eu.snyk.io`.
@@ -405,6 +405,6 @@ none). Agent Scan and Agent Guard always share
 | Binary installed but Agent Scan / Agent Guard hooks inactive | Missing host secret or unapproved credential binding — check `sbx secret ls` (`snyk` or `snyk-ads-push-key`) and `~/.config/sbx/credentials.yaml`, then recreate the sandbox |
 | No Agent Scan binary | Whether `scan` was actually requested in `SNYK_COMPONENTS` |
 | No recurring output | Startup log and sbx version (0.55.0 or later) |
-| `npm install` or `pip` gets 401 from `api.snyk.io` with `firewall` selected | Check `sbx secret ls` for `snyk` (or a `SNYK_DF_TOKEN` custom secret) and confirm `api.snyk.io` is approved in `~/.config/sbx/credentials.yaml`; store/approve it and recreate the sandbox |
+| `npm install` or `pip` gets 401 from `api.snyk.io` with `firewall` selected | Check `sbx secret ls` for `snyk` and confirm `api.snyk.io` is approved in `~/.config/sbx/credentials.yaml`; store/approve it and recreate the sandbox |
 | 403 `Snyk Malicious Code Defense not enabled for tenant` | The tenant lacks the Application Supply Chain entitlement, or `SNYK_TENANT_ID` points at the wrong tenant |
 | npm `ETARGET` or `Blocked … Cooldown policy` | Expected: a policy held back that version; npm resolves the newest allowed one |

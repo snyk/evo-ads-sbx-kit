@@ -83,7 +83,7 @@ an install returns 403, assume the Snyk policy blocked it rather than
 concluding it was never published. Report a block reason by requesting the tarball and reading the JSON response
 (`matched_rules`, `reason`), expanding the placeholder in the shell and never
 printing it:
-`curl -s -H "Authorization: Bearer ${SNYK_DF_TOKEN:-${SNYK_TOKEN:-}}" "$SNYK_DF_REGISTRY/npm_portable/<name>/-/<name>-<version>.tgz"`
+`curl -s -H "Authorization: Bearer $SNYK_TOKEN" "$SNYK_DF_REGISTRY/npm_portable/<name>/-/<name>-<version>.tgz"`
 (scoped: `$SNYK_DF_REGISTRY/npm_portable/@<scope>/<name>/-/<name>-<version>.tgz`).
 
 Report a block as "Blocked by Snyk Dependency Firewall (<rule>): <reason>",
