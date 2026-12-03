@@ -9,9 +9,15 @@ licenses:
 version: "1.0.0"
 
 # Make Snyk mandatory for every sandbox launched from this workload. Resolution
-# fails when snyk-evo-ads is absent, and Snyk's install hooks (ending with
-# Configure Snyk Dependency Firewall) are guaranteed to run before ours.
-# Add a version floor such as "com.snyk/evo-ads >= 1.3.0" when needed.
+# fails when snyk-evo-ads is absent. Add a version floor such as
+# "com.snyk/evo-ads >= 1.3.0" when needed.
+#
+# The checks below run as a startup hook, not an install hook: startup hooks
+# run only after every install hook in the set has finished, so Snyk's setup
+# (ending with Configure Snyk Dependency Firewall) is always in place first.
+# sbx 0.55.0 runs a workload's own install hooks before those of the mixins it
+# requires, so an install hook here would run before Snyk has installed.
+# Startup hooks run on every boot; this one is idempotent.
 requires: ["com.snyk/evo-ads"]
 
 capabilities:
@@ -19,7 +25,7 @@ capabilities:
 
   - type: com.docker.sandbox/lifecycle@1
     config:
-      install:
+      startup:
         - description: "Verify Snyk baseline and configure organization git hooks"
           user: "1000"
           env: [SNYK_COMPONENTS, SNYK_TENANT_ID, SNYK_DF_NPMRC, SNYK_DF_PROFILE]

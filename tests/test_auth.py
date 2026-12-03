@@ -688,7 +688,10 @@ class ProvidesAndExamplesTests(KitTestCase):
     def test_example_kits_verify_snyk_setup_without_modifying_firewall_configs(self):
         workload = ROOT / 'examples/platform-workload/platform-workload.yaml'
         mixin = ROOT / 'examples/org-agent-policy-mixin/org-agent-policy-mixin.yaml'
-        self.assertIn('requires: ["com.snyk/evo-ads"]', workload.read_text())
+        workload_text = workload.read_text()
+        self.assertIn('requires: ["com.snyk/evo-ads"]', workload_text)
+        self.assertIn('\n      startup:\n', workload_text)
+        self.assertNotIn('\n      install:\n', workload_text)
         self.assertIn('integrates: ["com.snyk/evo-ads"]', mixin.read_text())
 
         self.agent_scan.parent.mkdir(parents=True)

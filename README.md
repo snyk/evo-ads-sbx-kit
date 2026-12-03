@@ -261,15 +261,21 @@ dependency order (providers before the kits that require or integrate with
 them), never in `--kit` flag order. Declaring `com.snyk/evo-ads` unlocks three
 behaviors for platform teams:
 
+> [!NOTE]
+> On sbx 0.55.0, a `kind: workload` kit's own **install** hooks run before the
+> install hooks of the mixins it requires. Put checks that depend on Snyk being
+> installed in a **startup** hook (which runs after every install hook has
+> finished), or in a companion mixin that uses `integrates`. Ordering between
+> mixins works as described.
+
 - **Enforce that Snyk is present (`requires`)**: a custom `kind: workload` kit
   (or companion mixin) can declare `requires: ["com.snyk/evo-ads"]` — or add a
   version constraint such as `requires: ["com.snyk/evo-ads >= 1.3.0"]` — so
-  sandbox creation fails if this mixin is omitted, and Snyk's install and
-  startup hooks run before the requiring kit's hooks. See
+  sandbox creation fails if this mixin is omitted. See
   [`examples/platform-workload/`](./examples/platform-workload/platform-workload.yaml)
-  for a complete workload kit that requires Snyk, verifies that Snyk's
-  post-install baseline is in place, and configures organization agent rules
-  and Git `pre-commit` checks:
+  for a complete workload kit that requires Snyk and, in a startup hook,
+  verifies that Snyk's post-install baseline is in place and configures Git
+  `pre-commit` checks:
 
 ```bash
 sbx run "$PWD/examples/platform-workload" --kit "$PWD" -e SNYK_TOKEN
@@ -305,10 +311,13 @@ sbx run docker.io/sbx/claude:2.1.335 \
   name.
 
 - **Reject duplicate copies**: v3 allows at most one provider per capability
-  name, so accidentally combining two copies of this mixin (for example,
-  `snyk/snyk-evo-ads` alongside a legacy `sbx/snyk-evo-ads` reference, or
-  passing `--kit snyk/snyk-evo-ads` on top of a `kind: set` that already
-  bundles it) fails resolution immediately instead of running setup twice.
+  name, so accidentally combining two copies of this mixin from `1.3.0` or
+  later (for example, passing `--kit snyk/snyk-evo-ads` on top of a
+  `kind: set` that already bundles it) fails resolution immediately instead of
+  running setup twice. Older copies, including the legacy `sbx/snyk-evo-ads`
+  and `sbx/snyk-evo-ads-kit` listings, don't declare `provides` and are not
+  caught: don't combine them with this kit, because their files overwrite this
+  kit's and setup fails.
 
 ## Corporate certificates and network access
 
