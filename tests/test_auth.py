@@ -55,6 +55,8 @@ class KitTestCase(unittest.TestCase):
         self.agent_scan = self.home / '.local/share/snyk-agent-scan/agent-scan'
         self.env = {
             **os.environ, 'HOME': str(self.home),
+            'XDG_CONFIG_HOME': str(self.home / '.config'),
+            'GIT_CONFIG_GLOBAL': str(self.home / '.gitconfig'),
             'PATH': str(self.bin) + ':' + os.environ['PATH'],
             'SNYK_TOKEN': '', 'SNYK_TENANT_ID': '', 'SNYK_ADS_PUSH_KEY': '',
             'SNYK_COMPONENTS': '', 'SNYK_API': '',
@@ -763,6 +765,7 @@ class ProvidesAndExamplesTests(KitTestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertTrue((self.home / '.config/gitleaks/gitleaks.toml').is_file())
         self.assertTrue(os.access(self.home / '.config/git/hooks/pre-commit', os.X_OK))
+        self.assertIn(str(self.home / '.config/git/hooks'), (self.home / '.gitconfig').read_text())
 
 
 if __name__ == '__main__':
