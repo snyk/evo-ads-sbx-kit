@@ -13,7 +13,7 @@ reg="${SNYK_DF_REGISTRY:-}"
 [ -n "$reg" ] && ok "SNYK_DF_REGISTRY set" || bad "SNYK_DF_REGISTRY missing (profile not sourced?)"
 
 grep -q "^registry=$reg/npm_portable/" ~/.npmrc 2>/dev/null && ok "npm registry points at Snyk" || bad "npm registry not set"
-grep -q '_authToken=${SNYK_DF_TOKEN}' ~/.npmrc && ok ".npmrc holds only a variable reference" || bad ".npmrc auth line unexpected"
+grep -q '_authToken=${SNYK_TOKEN}' ~/.npmrc && ok ".npmrc holds only a variable reference" || bad ".npmrc auth line unexpected"
 case "${PIP_INDEX_URL:-}" in *"/registry/pypi/simple/") ok "pip index points at Snyk";; *) bad "pip index not set";; esac
 [ "${UV_DEFAULT_INDEX:-}" = "${PIP_INDEX_URL:-x}" ] && ok "uv index matches pip" || bad "uv index not set"
 
@@ -27,10 +27,13 @@ out=$(pip download --no-deps -d /tmp/pipdl --index-url https://pypi.org/simple r
 [ $rc -ne 0 ] && ok "pip --index-url pypi.org bypass refused" || bad "pip bypass succeeded"
 
 # Token hygiene: whatever the sandbox holds must not be a real Snyk token.
-t="${SNYK_DF_TOKEN:-}"
-if [ -z "$t" ]; then echo "INFO  SNYK_DF_TOKEN not wired (expected before the custom secret is set)"
+t="${SNYK_TOKEN:-}"
+if [ -z "$t" ]; then echo "INFO  SNYK_TOKEN not wired (expected before 'sbx secret set snyk')"
 else
-  case "$t" in snyk_*|sny*) bad "SNYK_DF_TOKEN looks like a real token";; *) ok "SNYK_DF_TOKEN is a placeholder";; esac
+  case "$t" in
+    snyk_*|sny*|????????-????-????-????-????????????) bad "SNYK_TOKEN looks like a real Snyk token" ;;
+    *) ok "SNYK_TOKEN is a placeholder" ;;
+  esac
 fi
 
 # Auth path: the Snyk registry should see an authenticated request.

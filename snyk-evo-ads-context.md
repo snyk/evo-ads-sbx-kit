@@ -27,8 +27,10 @@ under snyk.io (any subdomain depth), so a SNYK_API host under snyk.io
 works with no extra setup.
 
 Agent Scan authentication is separate from Snyk CLI authentication. Do not
-require `snyk auth` for Agent Scan; it uses the supplied SNYK_TOKEN or
-enterprise push key. Report actual authentication errors from Agent Scan.
+require `snyk auth` for Agent Scan; it uses the proxy-managed SNYK_TOKEN or
+SNYK_ADS_PUSH_KEY placeholder (whose real value stays on the host and is
+injected by the sandbox proxy on outbound HTTPS requests). Never pass
+`$SNYK_TOKEN` to `snyk auth`. Report actual authentication errors from Agent Scan.
 Enterprise scans may submit asynchronous analysis; use
 `--show-analysis-results` for findings in this conversation.
 
@@ -50,10 +52,11 @@ SNYK_TOKEN doesn't mean Studio can't be authenticated.
 
 When checking Studio readiness, use its authentication helper without
 printing the returned value or credential files. If authentication is
-missing, guide the user through `snyk_auth` when available or `snyk auth`
-using the installed CLI, and let the user complete the OAuth flow.
-Alternatively, the user can export SNYK_TOKEN in their host terminal and
-pass `-e SNYK_TOKEN` when launching the sandbox. Never request tokens in chat.
+missing, guide the user to store their token on the host with
+`sbx secret set snyk` and recreate the sandbox, or authenticate
+interactively with `snyk_auth` when available or `snyk auth` using the
+installed CLI so the user can complete the OAuth flow. Never ask the user
+to pass `-e SNYK_TOKEN` or request tokens in chat.
 The ADS push key does not authenticate CLI code or dependency scans.
 Missing Studio authentication does not block Agent Scan or Agent Guard work.
 
@@ -77,10 +80,10 @@ The firewall hides versions that break the tenant's policy, such as a
 cooldown on newly published versions or known malware. When a version
 "doesn't exist" (npm ETARGET/notarget, pip "no matching distribution") or
 an install returns 403, assume the Snyk policy blocked it rather than
-concluding it was never published. To get the reason for an npm package,
-request its tarball and read the JSON response (`matched_rules`, `reason`),
-expanding the token in the shell and never printing it:
-`curl -s -H "Authorization: Bearer $SNYK_DF_TOKEN" "$SNYK_DF_REGISTRY/npm_portable/<name>/-/<name>-<version>.tgz"`
+concluding it was never published. Report a block reason by requesting the tarball and reading the JSON response
+(`matched_rules`, `reason`), expanding the placeholder in the shell and never
+printing it:
+`curl -s -H "Authorization: Bearer $SNYK_TOKEN" "$SNYK_DF_REGISTRY/npm_portable/<name>/-/<name>-<version>.tgz"`
 (scoped: `$SNYK_DF_REGISTRY/npm_portable/@<scope>/<name>/-/<name>-<version>.tgz`).
 
 Report a block as "Blocked by Snyk Dependency Firewall (<rule>): <reason>",

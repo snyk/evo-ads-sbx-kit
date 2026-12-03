@@ -1,11 +1,10 @@
 #!/bin/sh
 # Points npm, pip and uv at the tenant's Snyk Dependency Firewall registry.
 # Runs as root from the kit's install hook. Writes no credential: the npm
-# config references ${SNYK_DF_TOKEN} and the pip/uv index is built from it in
-# each new agent shell, so only the variable (ideally an sbx custom-secret
-# placeholder) ever reaches disk. SNYK_DF_TOKEN is the only name read: an sbx
-# custom secret sets it for every sandbox process, which a shell-profile
-# fallback could not.
+# config references ${SNYK_TOKEN} (the proxy-managed sentinel from the `snyk`
+# service) and the pip/uv index expands ${SNYK_TOKEN:-} in each new agent
+# shell, so only variable names ever reach disk and the sbx proxy injects the
+# real credential outbound.
 #
 # Inputs: SNYK_TENANT_ID (required), SNYK_API (optional, default
 # https://api.snyk.io). SNYK_DF_NPMRC and SNYK_DF_PROFILE override the target
@@ -36,11 +35,11 @@ npmrc="${SNYK_DF_NPMRC:-/home/agent/.npmrc}"
 profile="${SNYK_DF_PROFILE:-/etc/sandbox-persistent.sh}"
 
 # npm_portable keeps tarball URLs under the tenant registry, so lockfiles
-# never point at registry.npmjs.org. npm expands ${SNYK_DF_TOKEN} at run time.
+# never point at registry.npmjs.org. npm expands ${SNYK_TOKEN} at run time.
 mkdir -p "$(dirname "$npmrc")"
 cat > "$npmrc" <<NPMRC
 registry=$registry/npm_portable/
-//$host_path/npm_portable/:_authToken=\${SNYK_DF_TOKEN}
+//$host_path/npm_portable/:_authToken=\${SNYK_TOKEN}
 NPMRC
 chmod 0600 "$npmrc"
 if [ "$(id -u)" = 0 ] && [ -z "${SNYK_DF_NPMRC:-}" ]; then
@@ -55,7 +54,7 @@ sed '/^# snyk-df begin$/,/^# snyk-df end$/d' "$profile" > "$tmp"
 cat >> "$tmp" <<PROFILE
 # snyk-df begin
 export SNYK_DF_REGISTRY="$registry"
-export PIP_INDEX_URL="https://snyk:\${SNYK_DF_TOKEN:-}@$host_path/pypi/simple/"
+export PIP_INDEX_URL="https://snyk:\${SNYK_TOKEN:-}@$host_path/pypi/simple/"
 export UV_INDEX_URL="\$PIP_INDEX_URL"
 export UV_DEFAULT_INDEX="\$PIP_INDEX_URL"
 # snyk-df end
