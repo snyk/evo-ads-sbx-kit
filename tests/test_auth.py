@@ -2,6 +2,7 @@
 real credentials, network access, or scans."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -553,18 +554,18 @@ class ConfigureFirewallShTests(KitTestCase):
         self.npmrc = self.home / 'agent/.npmrc'
         self.profile = self.home / 'sandbox-persistent.sh'
         self.env.update({'SNYK_DF_NPMRC': str(self.npmrc), 'SNYK_DF_PROFILE': str(self.profile),
-                         'SNYK_DF_TOKEN': 'real-secret-value'})
+                         'SNYK_DF_TOKEN': ''})
 
     def configure(self, **overrides):
         return self.run_shell('sh "$HOME/.snyk-kit/configure-firewall.sh"', **overrides)
 
-    def test_writes_npm_and_pip_config_for_tenant(self):
-        result = self.configure(SNYK_TENANT_ID=self.TENANT)
+    def test_writes_npm_and_pip_config_for_tenant_using_snyk_token_by_default(self):
+        result = self.configure(SNYK_TENANT_ID=self.TENANT, SNYK_TOKEN='proxy-managed')
         self.assertEqual(result.returncode, 0, result.stderr)
         registry = f'https://api.snyk.io/hidden/tenants/{self.TENANT}/registry'
         npmrc = self.npmrc.read_text()
         self.assertIn(f'registry={registry}/npm_portable/\n', npmrc)
-        self.assertIn(f'//{registry[8:]}/npm_portable/:_authToken=${{SNYK_DF_TOKEN}}\n', npmrc)
+        self.assertIn(f'//{registry[8:]}/npm_portable/:_authToken=${{SNYK_TOKEN}}\n', npmrc)
         self.assertEqual(self.npmrc.stat().st_mode & 0o777, 0o600)
         self.assertNotIn('always-auth', npmrc)  # unknown to current npm; warns on every command
         profile = self.profile.read_text()
@@ -572,26 +573,34 @@ class ConfigureFirewallShTests(KitTestCase):
         self.assertIn(f'@{registry[8:]}/pypi/simple/"', profile)
         self.assertIn('export UV_DEFAULT_INDEX="$PIP_INDEX_URL"', profile)
 
-    def test_never_writes_the_token_value(self):
-        self.configure(SNYK_TENANT_ID=self.TENANT, SNYK_TOKEN='other-secret')
+    def test_uses_snyk_df_token_override_when_set(self):
+        result = self.configure(SNYK_TENANT_ID=self.TENANT,
+                                SNYK_TOKEN='proxy-managed', SNYK_DF_TOKEN='sbx-cs-placeholder')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        registry = f'https://api.snyk.io/hidden/tenants/{self.TENANT}/registry'
+        self.assertIn(f'//{registry[8:]}/npm_portable/:_authToken=${{SNYK_DF_TOKEN}}\n',
+                      self.npmrc.read_text())
+
+    def test_never_writes_token_or_sentinel_values(self):
+        self.configure(SNYK_TENANT_ID=self.TENANT,
+                       SNYK_TOKEN='sentinel-token-value', SNYK_DF_TOKEN='custom-secret-value')
         for path in (self.npmrc, self.profile):
             text = path.read_text()
-            self.assertNotIn('real-secret-value', text)
-            self.assertNotIn('other-secret', text)
+            self.assertNotIn('sentinel-token-value', text)
+            self.assertNotIn('custom-secret-value', text)
 
-    def test_profile_resolves_pip_index_in_a_shell(self):
+    def test_profile_resolves_pip_index_from_snyk_token_or_df_override(self):
         self.configure(SNYK_TENANT_ID=self.TENANT)
         result = self.run_shell(f'. "{self.profile}"; printf "%s|%s" "$PIP_INDEX_URL" "$UV_INDEX_URL"',
-                                SNYK_DF_TOKEN='placeholder-123')
-        index = f'https://snyk:placeholder-123@api.snyk.io/hidden/tenants/{self.TENANT}/registry/pypi/simple/'
+                                SNYK_TOKEN='proxy-managed', SNYK_DF_TOKEN='')
+        index = f'https://snyk:proxy-managed@api.snyk.io/hidden/tenants/{self.TENANT}/registry/pypi/simple/'
         self.assertEqual(result.stdout, f'{index}|{index}')
 
-    def test_does_not_fall_back_to_snyk_token(self):
-        self.configure(SNYK_TENANT_ID=self.TENANT)
-        result = self.run_shell(f'. "{self.profile}"; printf "%s" "$PIP_INDEX_URL"',
-                                SNYK_DF_TOKEN='', SNYK_TOKEN='tok')
-        self.assertNotIn('tok', result.stdout)
-        self.assertIn('https://snyk:@api.snyk.io/', result.stdout)
+        override = self.run_shell(f'. "{self.profile}"; printf "%s" "$PIP_INDEX_URL"',
+                                  SNYK_TOKEN='proxy-managed', SNYK_DF_TOKEN='sbx-cs-override')
+        self.assertEqual(
+            override.stdout,
+            f'https://snyk:sbx-cs-override@api.snyk.io/hidden/tenants/{self.TENANT}/registry/pypi/simple/')
 
     def test_rerun_replaces_block_and_keeps_other_profile_lines(self):
         self.profile.write_text('unset NPM_CONFIG_PREFIX\n')
@@ -644,14 +653,94 @@ class ConfigureFirewallStepTests(KitTestCase):
         result = self.run_shell(self.script, SNYK_COMPONENTS='firewal')
         self.assertNotEqual(result.returncode, 0)
 
+    def test_declares_df_and_snyk_token_env_inputs(self):
+        text = (ROOT / 'snyk-evo-ads.yaml').read_text()
+        hook = text.split('description: "Configure Snyk Dependency Firewall"\n', 1)[1].split(
+            'command: |', 1)[0]
+        for var in ('SNYK_TOKEN', 'SNYK_DF_TOKEN', 'SNYK_TENANT_ID', 'SNYK_API'):
+            self.assertIn(var, hook)
+
     def test_runs_after_every_other_install_hook(self):
         # Studio installs with npm. If ~/.npmrc pointed at the firewall first,
-        # that install would need SNYK_DF_TOKEN and could hit a cooldown.
+        # that install would need a firewall token and could hit a cooldown.
         text = (ROOT / 'snyk-evo-ads.yaml').read_text()
         install = text[text.index('      install:\n'):text.index('      startup:\n')]
         descriptions = [line.split('description: "', 1)[1].rstrip('"')
                         for line in install.splitlines() if '- description: "' in line]
         self.assertEqual(descriptions[-1], 'Configure Snyk Dependency Firewall')
+
+
+class CredentialCapabilitiesTests(unittest.TestCase):
+    """Verify credential@1 declarations and network-policy@1 cross-entry invariants."""
+
+    API_HOSTS = ('api.snyk.io', 'api.us.snyk.io', 'api.eu.snyk.io', 'api.au.snyk.io')
+    DEEPROXY_HOSTS = ('deeproxy.snyk.io', 'deeproxy.us.snyk.io',
+                      'deeproxy.eu.snyk.io', 'deeproxy.au.snyk.io')
+
+    def setUp(self):
+        self.kit = (ROOT / 'snyk-evo-ads.yaml').read_text()
+
+    def _allow_hosts(self, phase):
+        net = self.kit.split('type: com.docker.sandbox/network-policy@1\n', 1)[1]
+        net = net.split('\n  - type: ', 1)[0]
+        section = net.split(f'      {phase}:\n        allow:\n', 1)[1]
+        hosts = []
+        for line in section.splitlines():
+            if not line.startswith('          - '):
+                break
+            hosts.append(line[len('          - '):].strip().strip('"'))
+        return set(hosts)
+
+    def _credential_blocks(self):
+        blocks = {}
+        for part in self.kit.split('  - type: com.docker.sandbox/credential@1\n')[1:]:
+            block = part.split('\n  - type: ', 1)[0]
+            service = re.search(r'^\s+service:\s+(\S+)$', block, re.M).group(1)
+            blocks[service] = block
+        return blocks
+
+    def test_declares_optional_proxy_managed_snyk_and_push_key_services(self):
+        blocks = self._credential_blocks()
+        self.assertEqual(set(blocks), {'snyk', 'snyk-ads-push-key'})
+        for service, env_name in (('snyk', 'SNYK_TOKEN'),
+                                  ('snyk-ads-push-key', 'SNYK_ADS_PUSH_KEY')):
+            with self.subTest(service=service):
+                block = blocks[service]
+                self.assertIn('    optional: true\n', block)
+                self.assertIn('      phase: [install, runtime]\n', block)
+                self.assertIn(f'        name: {env_name}\n', block)
+                self.assertIn('        proxyManaged: true\n', block)
+
+    def test_snyk_token_injects_authorization_token_across_regional_and_deeproxy_hosts(self):
+        block = self._credential_blocks()['snyk']
+        rules = re.findall(
+            r'\{domain:\s*([^,}]+),\s*header:\s*([^,}]+),\s*format:\s*"([^"]+)"\}', block)
+        expected = [(host, 'Authorization', 'token %s')
+                    for host in (*self.API_HOSTS, *self.DEEPROXY_HOSTS)]
+        self.assertEqual(rules, expected)
+
+    def test_push_key_injects_client_id_and_push_key_headers_across_regional_hosts(self):
+        block = self._credential_blocks()['snyk-ads-push-key']
+        rules = re.findall(
+            r'\{domain:\s*([^,}]+),\s*header:\s*([^,}]+),\s*format:\s*"([^"]+)"\}', block)
+        expected = [
+            (host, header, '%s')
+            for host in self.API_HOSTS
+            for header in ('X-Client-Id', 'X-Push-Key')
+        ]
+        self.assertEqual(rules, expected)
+
+    def test_every_inject_domain_is_explicitly_allowed_in_install_and_runtime(self):
+        install_allow = self._allow_hosts('install')
+        runtime_allow = self._allow_hosts('runtime')
+        self.assertIn('**.snyk.io', install_allow)
+        self.assertIn('**.snyk.io', runtime_allow)
+        for service, block in self._credential_blocks().items():
+            domains = re.findall(r'\{domain:\s*([^,}]+),', block)
+            self.assertTrue(domains, service)
+            for domain in domains:
+                self.assertIn(domain, install_allow, f'{service} {domain} missing from install.allow')
+                self.assertIn(domain, runtime_allow, f'{service} {domain} missing from runtime.allow')
 
 
 if __name__ == '__main__':

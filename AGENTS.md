@@ -5,10 +5,12 @@
   lifecycle hooks must declare every input environment variable in `env`.
   Run offline unit tests with
   `python3 -m unittest discover -s tests -v`.
-- For real v3 launches (sbx 0.53.0 or later), use
+- For real v3 launches (sbx 0.55.0 or later), store secrets on the host with
+  `sbx secret set snyk` or `sbx secret set snyk-ads-push-key` and run
   `sbx run docker.io/sbx/claude:2.1.267 --kit "$PWD" --detach`.
-  Older sbx releases reject `sbx/claude` (`agent "claude" is already
-  registered`), and sbx rejects the literal `--kit .`, so use the absolute path.
+  Older sbx releases lack approved-destination enforcement on injected
+  credentials or reject `sbx/claude` (`agent "claude" is already registered`),
+  and sbx rejects the literal `--kit .`, so use the absolute path.
 - For a live Dependency Firewall check, copy
   `tests/dependency-firewall-probe.sh` into the sandbox workspace and run it
   with `sbx exec` (`sbx cp` leaves the file unreadable to the agent user).

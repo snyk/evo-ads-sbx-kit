@@ -1,15 +1,15 @@
 #!/bin/sh
 # Points npm, pip and uv at the tenant's Snyk Dependency Firewall registry.
 # Runs as root from the kit's install hook. Writes no credential: the npm
-# config references ${SNYK_DF_TOKEN} and the pip/uv index is built from it in
-# each new agent shell, so only the variable (ideally an sbx custom-secret
-# placeholder) ever reaches disk. SNYK_DF_TOKEN is the only name read: an sbx
-# custom secret sets it for every sandbox process, which a shell-profile
-# fallback could not.
+# config references ${SNYK_TOKEN} (the proxy-managed sentinel from the `snyk`
+# service, or ${SNYK_DF_TOKEN} when a separate custom secret is set) and the
+# pip/uv index expands ${SNYK_DF_TOKEN:-${SNYK_TOKEN:-}} in each new agent
+# shell, so only variable names ever reach disk and the sbx proxy injects the
+# real credential outbound.
 #
 # Inputs: SNYK_TENANT_ID (required), SNYK_API (optional, default
-# https://api.snyk.io). SNYK_DF_NPMRC and SNYK_DF_PROFILE override the target
-# files for tests.
+# https://api.snyk.io), SNYK_DF_TOKEN (optional override). SNYK_DF_NPMRC and
+# SNYK_DF_PROFILE override the target files for tests.
 set -eu
 
 if [ -z "${SNYK_TENANT_ID:-}" ]; then
@@ -36,11 +36,17 @@ npmrc="${SNYK_DF_NPMRC:-/home/agent/.npmrc}"
 profile="${SNYK_DF_PROFILE:-/etc/sandbox-persistent.sh}"
 
 # npm_portable keeps tarball URLs under the tenant registry, so lockfiles
-# never point at registry.npmjs.org. npm expands ${SNYK_DF_TOKEN} at run time.
+# never point at registry.npmjs.org. npm expands the variable at run time;
+# prefer SNYK_DF_TOKEN when explicitly set, otherwise use the proxy-managed
+# SNYK_TOKEN from the kit's `snyk` credential service.
+token_var=SNYK_TOKEN
+if [ -n "${SNYK_DF_TOKEN:-}" ]; then
+  token_var=SNYK_DF_TOKEN
+fi
 mkdir -p "$(dirname "$npmrc")"
 cat > "$npmrc" <<NPMRC
 registry=$registry/npm_portable/
-//$host_path/npm_portable/:_authToken=\${SNYK_DF_TOKEN}
+//$host_path/npm_portable/:_authToken=\${$token_var}
 NPMRC
 chmod 0600 "$npmrc"
 if [ "$(id -u)" = 0 ] && [ -z "${SNYK_DF_NPMRC:-}" ]; then
@@ -55,7 +61,7 @@ sed '/^# snyk-df begin$/,/^# snyk-df end$/d' "$profile" > "$tmp"
 cat >> "$tmp" <<PROFILE
 # snyk-df begin
 export SNYK_DF_REGISTRY="$registry"
-export PIP_INDEX_URL="https://snyk:\${SNYK_DF_TOKEN:-}@$host_path/pypi/simple/"
+export PIP_INDEX_URL="https://snyk:\${SNYK_DF_TOKEN:-\${SNYK_TOKEN:-}}@$host_path/pypi/simple/"
 export UV_INDEX_URL="\$PIP_INDEX_URL"
 export UV_DEFAULT_INDEX="\$PIP_INDEX_URL"
 # snyk-df end
