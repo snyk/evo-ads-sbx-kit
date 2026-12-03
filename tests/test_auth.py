@@ -592,15 +592,15 @@ class ConfigureFirewallShTests(KitTestCase):
     def test_profile_resolves_pip_index_from_snyk_token_or_df_override(self):
         self.configure(SNYK_TENANT_ID=self.TENANT)
         result = self.run_shell(f'. "{self.profile}"; printf "%s|%s" "$PIP_INDEX_URL" "$UV_INDEX_URL"',
-                                SNYK_TOKEN='proxy-managed', SNYK_DF_TOKEN='')
-        index = f'https://snyk:proxy-managed@api.snyk.io/hidden/tenants/{self.TENANT}/registry/pypi/simple/'
+                                SNYK_TOKEN='placeholder-123', SNYK_DF_TOKEN='')
+        index = f'https://snyk:placeholder-123@api.snyk.io/hidden/tenants/{self.TENANT}/registry/pypi/simple/'
         self.assertEqual(result.stdout, f'{index}|{index}')
 
         override = self.run_shell(f'. "{self.profile}"; printf "%s" "$PIP_INDEX_URL"',
-                                  SNYK_TOKEN='proxy-managed', SNYK_DF_TOKEN='sbx-cs-override')
+                                  SNYK_TOKEN='placeholder-123', SNYK_DF_TOKEN='placeholder-456')
         self.assertEqual(
             override.stdout,
-            f'https://snyk:sbx-cs-override@api.snyk.io/hidden/tenants/{self.TENANT}/registry/pypi/simple/')
+            f'https://snyk:placeholder-456@api.snyk.io/hidden/tenants/{self.TENANT}/registry/pypi/simple/')
 
     def test_rerun_replaces_block_and_keeps_other_profile_lines(self):
         self.profile.write_text('unset NPM_CONFIG_PREFIX\n')
