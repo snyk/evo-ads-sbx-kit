@@ -1,0 +1,33 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: Example Scoped npm Registry
+description: "Sample mixin that works standalone and orders its ~/.npmrc hook after Snyk Evo ADS when both are composed"
+sourceUrl: https://github.com/snyk/evo-ads-sbx-kit/tree/main/examples/scoped-npm-mixin
+licenses:
+  - Apache-2.0
+version: "1.0.0"
+
+# Optional ordering edge: this mixin still composes without Snyk Evo ADS, but
+# when Snyk is present its Configure Snyk Dependency Firewall hook runs first
+# so its ~/.npmrc write does not overwrite the scoped registry entry below.
+integrates: ["com.snyk/evo-ads"]
+
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - description: "Append scoped internal npm registry to ~/.npmrc"
+          user: "1000"
+          env: [INTERNAL_NPM_SCOPE, INTERNAL_NPM_REGISTRY]
+          command: |
+            set -eu
+            scope="${INTERNAL_NPM_SCOPE:-@acme}"
+            registry="${INTERNAL_NPM_REGISTRY:-https://npm.internal.example.com/}"
+            touch "$HOME/.npmrc"
+            chmod 0600 "$HOME/.npmrc"
+            entry="${scope}:registry=${registry}"
+            if ! grep -qxF "$entry" "$HOME/.npmrc"; then
+              printf '%s\n' "$entry" >> "$HOME/.npmrc"
+            fi
+            echo "scoped-npm-mixin: appended ${entry} to ~/.npmrc"

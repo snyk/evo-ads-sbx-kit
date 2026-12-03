@@ -32,9 +32,9 @@ def _dedent_block(after_pipe):
     return '\n'.join(body).rstrip('\n')
 
 
-def extract_step(description):
+def extract_step(description, path=ROOT / 'snyk-evo-ads.yaml'):
     """Return the command body of the install/startup step named `description`."""
-    text = (ROOT / 'snyk-evo-ads.yaml').read_text()
+    text = path.read_text()
     marker = f'description: "{description}"\n'
     idx = text.index(marker)
     rest = text[idx + len(marker):]
@@ -652,6 +652,71 @@ class ConfigureFirewallStepTests(KitTestCase):
         descriptions = [line.split('description: "', 1)[1].rstrip('"')
                         for line in install.splitlines() if '- description: "' in line]
         self.assertEqual(descriptions[-1], 'Configure Snyk Dependency Firewall')
+
+
+class ProvidesAndExamplesTests(KitTestCase):
+    def test_provides_matches_kit_version(self):
+        lines = (ROOT / 'snyk-evo-ads.yaml').read_text().splitlines()
+        versions = [line.split('version: ', 1)[1].strip().strip('"')
+                    for line in lines if line.startswith('version: ')]
+        provides = [line.split('provides: ', 1)[1].strip()
+                    for line in lines if line.startswith('provides: ')]
+        integrates = [line.split('integrates: ', 1)[1].strip()
+                      for line in lines if line.startswith('integrates: ')]
+        requires = [line for line in lines if line.startswith('requires:')]
+        self.assertEqual(len(versions), 1)
+        self.assertRegex(versions[0], r'^[0-9]+(\.[0-9A-Za-z-]+)*$')
+        self.assertEqual(provides, [f'["com.snyk/evo-ads@{versions[0]}"]'])
+        self.assertEqual(integrates, ['["claude", "cursor", "codex"]'])
+        # Requiring deb/* derived provides creates a workload -> mixin edge that
+        # cycles whenever a Debian/Ubuntu customer workload requires com.snyk/evo-ads.
+        self.assertEqual(requires, [])
+
+    def test_startup_skips_cleanly_when_flock_missing(self):
+        text = extract_step('Upload Snyk agent-scan inventory every 15 minutes')
+        body = text[text.index('command -v flock'):text.index('COMPONENTS_OUTPUT=')]
+        result = subprocess.run(
+            ['/bin/bash', '-c', body],
+            env={'HOME': str(self.home), 'PATH': str(self.bin)},
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('flock not found', result.stdout)
+
+    def test_example_kits_reference_snyk_provide_and_layer_after_firewall(self):
+        workload = ROOT / 'examples/platform-workload/platform-workload.yaml'
+        mixin = ROOT / 'examples/scoped-npm-mixin/scoped-npm-mixin.yaml'
+        self.assertIn('requires: ["com.snyk/evo-ads"]', workload.read_text())
+        self.assertIn('integrates: ["com.snyk/evo-ads"]', mixin.read_text())
+
+        for path, desc in (
+            (workload, 'Configure scoped internal npm registry after Snyk Dependency Firewall'),
+            (mixin, 'Append scoped internal npm registry to ~/.npmrc'),
+        ):
+            with self.subTest(kit=path.parent.name):
+                npmrc = self.home / '.npmrc'
+                npmrc.unlink(missing_ok=True)
+                firewall = self.run_shell(
+                    'sh "$HOME/.snyk-kit/configure-firewall.sh"',
+                    SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
+                    SNYK_DF_NPMRC=str(npmrc),
+                    SNYK_DF_PROFILE=str(self.home / 'profile'),
+                )
+                self.assertEqual(firewall.returncode, 0, firewall.stderr)
+
+                hook = extract_step(desc, path)
+                for _ in range(2):
+                    res = self.run_shell(
+                        hook,
+                        INTERNAL_NPM_SCOPE='@corp',
+                        INTERNAL_NPM_REGISTRY='https://npm.corp.example.com/',
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr)
+
+                content = npmrc.read_text()
+                self.assertIn('/registry/npm_portable/\n', content)
+                self.assertIn(':_authToken=${SNYK_DF_TOKEN}\n', content)
+                self.assertEqual(content.count('@corp:registry=https://npm.corp.example.com/\n'), 1)
 
 
 if __name__ == '__main__':

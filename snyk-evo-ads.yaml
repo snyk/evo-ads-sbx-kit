@@ -7,24 +7,26 @@ description: "Installs Snyk Agent Scan, Agent Guard, and/or Snyk Studio, and opt
 sourceUrl: https://github.com/snyk/evo-ads-sbx-kit
 licenses:
   - Apache-2.0
-version: "1.2.0"
+version: "1.3.0"
 iconUrl: https://raw.githubusercontent.com/snyk/evo-ads-sbx-kit/main/icon.png
 
-# Agent-agnostic: there is no agent requirement. Guard installs hooks for
-# whichever of claude/cursor/codex is present and skips the rest.
+# Agent-agnostic: there is no required agent, and `integrates` orders our Agent
+# Guard hook installation after whichever of claude/cursor/codex is present so
+# their settings seeds never overwrite Guard's hooks.
 #
-# The startup worker uses `timeout` and `flock`; neither is in the v3 platform
-# floor. Workload publishing derives these package provides from dpkg.
-#
-# ca-certificates is needed too (the corp-ca hook runs update-ca-certificates)
-# but is not required here: the spec drops any dpkg version containing `~`
-# from a workload's derived provides, and Ubuntu's is `20260601~26.04.1`, so
-# the requirement can never resolve. The hook checks for the tool instead.
-requires: ["deb/coreutils", "deb/util-linux"]
+# No `deb/*` package requirements: derived `deb/*` provides live on workloads
+# only (SPEC-v3 §9.6), so requiring them both refuses non-dpkg bases and creates
+# a `workload -> mixin` edge that cycles whenever a Debian/Ubuntu customer
+# workload kit declares `requires: ["com.snyk/evo-ads"]`. Hooks check for tools
+# outside the v3 platform floor (`update-ca-certificates`, `flock`) directly.
+integrates: ["claude", "cursor", "codex"]
 
-# MIGRATION NOTE: no `provides` are declared. Both installers resolve mutable
-# "latest" releases at create time, so a fixed provide would make an assertion
-# the artifact cannot enforce.
+# Names the mixin integration itself at the kit's release version so customer
+# kits can `requires` Snyk, order hooks after ours with `integrates`, and reject
+# duplicate copies. Per-component binaries still resolve floating "latest"
+# releases at create time, so no `agent-scan` or `snyk-studio` provide is claimed.
+provides: ["com.snyk/evo-ads@1.3.0"]
+
 capabilities:
   - type: com.docker.sandbox/network-policy@1
     config:
@@ -256,6 +258,10 @@ capabilities:
               exec >>"$LOG" 2>&1
               echo "===== $(date -Is) startup ====="
 
+              command -v flock >/dev/null 2>&1 || {
+                echo "agent-scan: SKIP flock not found; install util-linux on the base image."
+                exit 0
+              }
               # Hold the lock between scans to prevent duplicate workers.
               exec 9>"$LOGDIR/agent-scan.lock"
               if ! flock -n 9; then

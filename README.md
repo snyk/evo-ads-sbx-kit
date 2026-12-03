@@ -21,7 +21,7 @@ configuration: what gets installed is exactly what you ask for.
 Use the published v3 kit with your agent:
 
 ```bash
-sbx run <agent> --kit snyk/snyk-evo-ads:1.2.0
+sbx run <agent> --kit snyk/snyk-evo-ads:1.3.0
 ```
 
 Credentials are supplied explicitly with `-e`: add `-e SNYK_TOKEN` for
@@ -55,6 +55,7 @@ snyk-evo-ads/
 ├── snyk-evo-ads.yaml
 ├── snyk-evo-ads.dockerfile
 ├── snyk-evo-ads-context.md
+├── examples/        # Sample workload and mixin kits using requires / integrates
 ├── files/home/
 │   ├── .snyk-kit/   # Component selection, auth, and download helpers
 │   └── corp-ca/     # Optional corporate root certificates
@@ -241,6 +242,61 @@ sbx run docker.io/sbx/claude:2.1.267 \
   -e SNYK_API=https://api.au.snyk.io
 ```
 
+## Composing with custom workload and mixin kits
+
+Starting in `1.3.0`, this mixin declares:
+
+```yaml
+provides: ["com.snyk/evo-ads@1.3.0"]
+```
+
+In Sandbox Kit v3, composition is a closed-set check and lifecycle hooks run in
+dependency order (providers before the kits that require or integrate with
+them), never in `--kit` flag order. Declaring `com.snyk/evo-ads` unlocks three
+behaviors for platform teams:
+
+- **Enforce that Snyk is present (`requires`)**: a custom `kind: workload` kit
+  (or companion mixin) can declare `requires: ["com.snyk/evo-ads"]` — or add a
+  version constraint such as `requires: ["com.snyk/evo-ads >= 1.3.0"]` — so
+  sandbox creation fails if this mixin is omitted, and Snyk's install and
+  startup hooks run before the requiring kit's hooks. See
+  [`examples/platform-workload/`](./examples/platform-workload/platform-workload.yaml)
+  for a complete workload kit that requires Snyk and appends a scoped internal
+  `@acme:registry=...` line to `~/.npmrc` after Snyk's `Configure Snyk Dependency
+  Firewall` hook writes `~/.npmrc`:
+
+```bash
+sbx run "$PWD/examples/platform-workload" --kit "$PWD" -e SNYK_TOKEN
+```
+
+- **Order hooks after Snyk when present (`integrates`)**: a standalone mixin
+  that should still work without Snyk can declare
+  `integrates: ["com.snyk/evo-ads"]`. When composed alone with an agent
+  workload, it runs normally; when composed alongside `snyk-evo-ads`, its
+  lifecycle hooks are ordered after Snyk's regardless of `--kit` flag order:
+
+```bash
+sbx run docker.io/sbx/claude:2.1.335 \
+  --kit "$PWD/examples/scoped-npm-mixin" \
+  --kit "$PWD" \
+  -e SNYK_COMPONENTS=scan,firewall \
+  -e SNYK_TENANT_ID
+```
+
+  See [`examples/scoped-npm-mixin/`](./examples/scoped-npm-mixin/scoped-npm-mixin.yaml).
+  Note that this mixin also declares `integrates: ["claude", "cursor", "codex"]`
+  so its Agent Guard setup runs after upstream agent workloads seed their
+  settings files; when layering on top of an upstream agent workload that
+  provides `claude`, `cursor`, or `codex`, place post-Snyk hooks in a mixin (or
+  a `kind: set` bundle) rather than on a workload that also provides that agent
+  name.
+
+- **Reject duplicate copies**: v3 allows at most one provider per capability
+  name, so accidentally combining two copies of this mixin (for example,
+  `snyk/snyk-evo-ads` alongside a legacy `sbx/snyk-evo-ads` reference, or
+  passing `--kit snyk/snyk-evo-ads` on top of a `kind: set` that already
+  bundles it) fails resolution immediately instead of running setup twice.
+
 ## Corporate certificates and network access
 
 ### Do you even need this?
@@ -268,7 +324,7 @@ certificates are supported.
 proxy's CA name):
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.2.0 \
+sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.3.0 \
   -e SNYK_CORP_CA_PEM="$(security find-certificate -a -c "Zscaler Root CA" -p /Library/Keychains/System.keychain)" \
   -e SNYK_TOKEN
 ```
@@ -276,7 +332,7 @@ sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.2.0 \
 **Linux, from a PEM file**:
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.2.0 \
+sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.3.0 \
   -e SNYK_CORP_CA_PEM="$(cat /path/to/ca.pem)" \
   -e SNYK_TOKEN
 ```
