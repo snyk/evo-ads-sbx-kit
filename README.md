@@ -203,6 +203,12 @@ under centralized governance. They are passed at creation rather than declared
 by the kit, because a kit-level deny would also apply to sandboxes that do not
 select `firewall`.
 
+Snyk Dependency Firewall must remain the single package registry in the
+sandbox. Customer workloads and mixins must not add extra or scoped registries
+or modify `~/.npmrc`, `PIP_INDEX_URL`, `UV_INDEX_URL`, `UV_DEFAULT_INDEX`, or
+pip/uv configuration files; internal packages should go through the firewall or
+organization policy.
+
 Check a running sandbox with the live probe:
 
 ```bash
@@ -261,9 +267,9 @@ behaviors for platform teams:
   sandbox creation fails if this mixin is omitted, and Snyk's install and
   startup hooks run before the requiring kit's hooks. See
   [`examples/platform-workload/`](./examples/platform-workload/platform-workload.yaml)
-  for a complete workload kit that requires Snyk and appends a scoped internal
-  `@acme:registry=...` line to `~/.npmrc` after Snyk's `Configure Snyk Dependency
-  Firewall` hook writes `~/.npmrc`:
+  for a complete workload kit that requires Snyk, verifies that Snyk's
+  post-install baseline is in place, and configures organization agent rules
+  and Git `pre-commit` checks:
 
 ```bash
 sbx run "$PWD/examples/platform-workload" --kit "$PWD" -e SNYK_TOKEN
@@ -273,17 +279,24 @@ sbx run "$PWD/examples/platform-workload" --kit "$PWD" -e SNYK_TOKEN
   that should still work without Snyk can declare
   `integrates: ["com.snyk/evo-ads"]`. When composed alone with an agent
   workload, it runs normally; when composed alongside `snyk-evo-ads`, its
-  lifecycle hooks are ordered after Snyk's regardless of `--kit` flag order:
+  lifecycle hooks are ordered after Snyk's regardless of `--kit` flag order —
+  for example to install organization agent rules and Git/Gitleaks `pre-commit`
+  hooks and assert that Snyk's binaries and Dependency Firewall configuration
+  are intact:
 
 ```bash
 sbx run docker.io/sbx/claude:2.1.335 \
-  --kit "$PWD/examples/scoped-npm-mixin" \
+  --kit "$PWD/examples/org-agent-policy-mixin" \
   --kit "$PWD" \
   -e SNYK_COMPONENTS=scan,firewall \
   -e SNYK_TENANT_ID
 ```
 
-  See [`examples/scoped-npm-mixin/`](./examples/scoped-npm-mixin/scoped-npm-mixin.yaml).
+  See [`examples/org-agent-policy-mixin/`](./examples/org-agent-policy-mixin/org-agent-policy-mixin.yaml).
+  Custom kits must keep Snyk Dependency Firewall as the single package registry:
+  do not add registries or modify `~/.npmrc`, `PIP_INDEX_URL`, or pip/uv
+  configuration files; route internal packages through the firewall or
+  organization policy instead.
   Note that this mixin also declares `integrates: ["claude", "cursor", "codex"]`
   so its Agent Guard setup runs after upstream agent workloads seed their
   settings files; when layering on top of an upstream agent workload that

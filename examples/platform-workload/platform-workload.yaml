@@ -2,7 +2,7 @@
 schemaVersion: "3"
 kind: workload
 displayName: Example Platform Workload
-description: "Sample organization workload kit that requires Snyk Evo ADS and appends a scoped internal npm registry after Snyk Dependency Firewall"
+description: "Sample organization workload kit that requires Snyk Evo ADS, verifies Snyk post-install state, and configures organization git pre-commit checks"
 sourceUrl: https://github.com/snyk/evo-ads-sbx-kit/tree/main/examples/platform-workload
 licenses:
   - Apache-2.0
@@ -20,17 +20,54 @@ capabilities:
   - type: com.docker.sandbox/lifecycle@1
     config:
       install:
-        - description: "Configure scoped internal npm registry after Snyk Dependency Firewall"
+        - description: "Verify Snyk baseline and configure organization git hooks"
           user: "1000"
-          env: [INTERNAL_NPM_SCOPE, INTERNAL_NPM_REGISTRY]
+          env: [SNYK_COMPONENTS, SNYK_TENANT_ID, SNYK_DF_NPMRC, SNYK_DF_PROFILE]
           command: |
             set -eu
-            scope="${INTERNAL_NPM_SCOPE:-@acme}"
-            registry="${INTERNAL_NPM_REGISTRY:-https://npm.internal.example.com/}"
-            touch "$HOME/.npmrc"
-            chmod 0600 "$HOME/.npmrc"
-            entry="${scope}:registry=${registry}"
-            if ! grep -qxF "$entry" "$HOME/.npmrc"; then
-              printf '%s\n' "$entry" >> "$HOME/.npmrc"
+            COMPONENTS_OUTPUT="$(sh "$HOME/.snyk-kit/resolve-components.sh")"
+            eval "$COMPONENTS_OUTPUT"
+            if [ "$scan" = 1 ] || [ "$guard" = 1 ]; then
+              if [ ! -x "$HOME/.local/share/snyk-agent-scan/agent-scan" ]; then
+                echo "platform-workload: ERROR expected agent-scan binary from snyk-evo-ads" >&2
+                exit 1
+              fi
+              echo "platform-workload: verified agent-scan binary is installed"
             fi
-            echo "platform-workload: appended ${entry} to ~/.npmrc"
+            if [ "$firewall" = 1 ] && [ -n "${SNYK_TENANT_ID:-}" ]; then
+              npmrc="${SNYK_DF_NPMRC:-$HOME/.npmrc}"
+              profile="${SNYK_DF_PROFILE:-/etc/sandbox-persistent.sh}"
+              if [ ! -f "$npmrc" ] ||
+                 ! grep -q "^registry=.*/hidden/tenants/${SNYK_TENANT_ID}/registry/npm_portable/$" "$npmrc" ||
+                 [ "$(grep -c 'registry=' "$npmrc")" != "1" ]; then
+                echo "platform-workload: ERROR Snyk Dependency Firewall ~/.npmrc config missing or not single-registry" >&2
+                exit 1
+              fi
+              if [ ! -f "$profile" ] || ! grep -qxF '# snyk-df begin' "$profile"; then
+                echo "platform-workload: ERROR Snyk Dependency Firewall shell profile config missing" >&2
+                exit 1
+              fi
+              echo "platform-workload: verified Snyk Dependency Firewall config is intact"
+            fi
+
+            mkdir -p "$HOME/.config/git/hooks"
+            cat > "$HOME/.config/git/hooks/pre-commit" <<'HOOK'
+            #!/bin/sh
+            set -eu
+            if git diff --cached --name-only | grep -Eq '(^|/)\.env(\..+)?$'; then
+              echo "platform-workload: blocked staged .env file" >&2
+              exit 1
+            fi
+            HOOK
+            chmod 0755 "$HOME/.config/git/hooks/pre-commit"
+            git config --global core.hooksPath "$HOME/.config/git/hooks"
+            echo "platform-workload: configured global git pre-commit hook"
+
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      filename: AGENTS.md
+      content: |
+        ## Organization sandbox rules
+
+        - Keep the global Git `core.hooksPath` (`~/.config/git/hooks`) enabled and never commit `.env` files or secrets.
+        - When Snyk Dependency Firewall is enabled, keep it as the single package registry; do not add extra registries or modify `~/.npmrc` or pip/uv index settings.

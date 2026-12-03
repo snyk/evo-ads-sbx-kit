@@ -683,40 +683,86 @@ class ProvidesAndExamplesTests(KitTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('flock not found', result.stdout)
 
-    def test_example_kits_reference_snyk_provide_and_layer_after_firewall(self):
+    def test_example_kits_verify_snyk_setup_without_modifying_firewall_configs(self):
         workload = ROOT / 'examples/platform-workload/platform-workload.yaml'
-        mixin = ROOT / 'examples/scoped-npm-mixin/scoped-npm-mixin.yaml'
+        mixin = ROOT / 'examples/org-agent-policy-mixin/org-agent-policy-mixin.yaml'
         self.assertIn('requires: ["com.snyk/evo-ads"]', workload.read_text())
         self.assertIn('integrates: ["com.snyk/evo-ads"]', mixin.read_text())
 
+        self.agent_scan.parent.mkdir(parents=True)
+        self.agent_scan.write_text('#!/bin/sh\nexit 0\n')
+        self.agent_scan.chmod(0o755)
+        npmrc = self.home / '.npmrc'
+        profile = self.home / 'profile'
+        firewall = self.run_shell(
+            'sh "$HOME/.snyk-kit/configure-firewall.sh"',
+            SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
+            SNYK_DF_NPMRC=str(npmrc),
+            SNYK_DF_PROFILE=str(profile),
+        )
+        self.assertEqual(firewall.returncode, 0, firewall.stderr)
+        expected_npmrc = npmrc.read_text()
+        expected_profile = profile.read_text()
+
         for path, desc in (
-            (workload, 'Configure scoped internal npm registry after Snyk Dependency Firewall'),
-            (mixin, 'Append scoped internal npm registry to ~/.npmrc'),
+            (workload, 'Verify Snyk baseline and configure organization git hooks'),
+            (mixin, 'Install organization git pre-commit policy and verify Snyk setup'),
         ):
             with self.subTest(kit=path.parent.name):
-                npmrc = self.home / '.npmrc'
-                npmrc.unlink(missing_ok=True)
-                firewall = self.run_shell(
-                    'sh "$HOME/.snyk-kit/configure-firewall.sh"',
+                hook = extract_step(desc, path)
+                res = self.run_shell(
+                    hook,
+                    SNYK_COMPONENTS='scan,firewall',
                     SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
                     SNYK_DF_NPMRC=str(npmrc),
-                    SNYK_DF_PROFILE=str(self.home / 'profile'),
+                    SNYK_DF_PROFILE=str(profile),
                 )
-                self.assertEqual(firewall.returncode, 0, firewall.stderr)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn('verified agent-scan binary is installed', res.stdout)
+                self.assertIn('verified Snyk Dependency Firewall config is intact', res.stdout)
+                self.assertEqual(npmrc.read_text(), expected_npmrc)
+                self.assertEqual(profile.read_text(), expected_profile)
+                self.assertTrue(os.access(self.home / '.config/git/hooks/pre-commit', os.X_OK))
 
-                hook = extract_step(desc, path)
-                for _ in range(2):
-                    res = self.run_shell(
-                        hook,
-                        INTERNAL_NPM_SCOPE='@corp',
-                        INTERNAL_NPM_REGISTRY='https://npm.corp.example.com/',
-                    )
-                    self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue((self.home / '.config/gitleaks/gitleaks.toml').is_file())
 
-                content = npmrc.read_text()
-                self.assertIn('/registry/npm_portable/\n', content)
-                self.assertIn(':_authToken=${SNYK_DF_TOKEN}\n', content)
-                self.assertEqual(content.count('@corp:registry=https://npm.corp.example.com/\n'), 1)
+    def test_org_policy_mixin_fails_if_ordered_before_snyk_or_if_extra_registry_added(self):
+        mixin = ROOT / 'examples/org-agent-policy-mixin/org-agent-policy-mixin.yaml'
+        hook = extract_step('Install organization git pre-commit policy and verify Snyk setup', mixin)
+
+        # Missing agent-scan binary (as would happen if the hook ran before snyk-evo-ads)
+        before_scan = self.run_shell(hook, SNYK_COMPONENTS='scan')
+        self.assertNotEqual(before_scan.returncode, 0)
+        self.assertIn('expected agent-scan binary', before_scan.stderr)
+
+        # Extra registry added to ~/.npmrc violates the single-registry check
+        npmrc = self.home / '.npmrc'
+        profile = self.home / 'profile'
+        self.run_shell(
+            'sh "$HOME/.snyk-kit/configure-firewall.sh"',
+            SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
+            SNYK_DF_NPMRC=str(npmrc),
+            SNYK_DF_PROFILE=str(profile),
+        )
+        npmrc.write_text(npmrc.read_text() + '@other:registry=https://registry.example.com/\n')
+        tampered = self.run_shell(
+            hook,
+            SNYK_COMPONENTS='firewall',
+            SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
+            SNYK_DF_NPMRC=str(npmrc),
+            SNYK_DF_PROFILE=str(profile),
+        )
+        self.assertNotEqual(tampered.returncode, 0)
+        self.assertIn('not single-registry', tampered.stderr)
+
+    def test_org_policy_mixin_works_standalone_without_snyk(self):
+        shutil.rmtree(self.home / '.snyk-kit')
+        mixin = ROOT / 'examples/org-agent-policy-mixin/org-agent-policy-mixin.yaml'
+        hook = extract_step('Install organization git pre-commit policy and verify Snyk setup', mixin)
+        res = self.run_shell(hook)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue((self.home / '.config/gitleaks/gitleaks.toml').is_file())
+        self.assertTrue(os.access(self.home / '.config/git/hooks/pre-commit', os.X_OK))
 
 
 if __name__ == '__main__':
