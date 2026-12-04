@@ -271,15 +271,29 @@ behaviors for platform teams:
 - **Enforce that Snyk is present (`requires`)**: a custom `kind: workload` kit
   (or companion mixin) can declare `requires: ["com.snyk/evo-ads"]` — or add a
   version constraint such as `requires: ["com.snyk/evo-ads >= 1.3.0"]` — so
-  sandbox creation fails if this mixin is omitted. See
+  sandbox creation fails if this mixin is omitted (`requires` checks kit
+  presence in the resolved set, not whether credentials or specific
+  `SNYK_COMPONENTS` are supplied). See
   [`examples/platform-workload/`](./examples/platform-workload/platform-workload.yaml)
-  for a complete workload kit that requires Snyk and, in a startup hook,
-  verifies that Snyk's post-install baseline is in place and configures Git
-  `pre-commit` checks:
+  for a complete workload kit that requires Snyk and, in a foreground `startup`
+  hook, verifies that Snyk's post-install baseline is in place (skipping the
+  Dependency Firewall check when `firewall` is not selected or `SNYK_TENANT_ID`
+  is unset, and blocking subsequent boots if the verified files are later
+  modified):
 
 ```bash
 sbx run "$PWD/examples/platform-workload" --kit "$PWD" -e SNYK_TOKEN
 ```
+
+  Because `snyk-evo-ads.yaml` declares `integrates: ["claude", "cursor", "codex"]`
+  so Agent Guard hooks install after upstream agent settings seeds, a custom
+  `kind: workload` kit that itself provides `claude`, `cursor`, or `codex`
+  cannot also declare `requires: ["com.snyk/evo-ads"]` (or
+  `integrates: ["com.snyk/evo-ads"]`) — doing so forms a `workload <-> mixin`
+  dependency cycle under SPEC-v3 §5.3 / §9.5. Instead, put
+  `requires: ["com.snyk/evo-ads"]` on a companion mixin, or publish a
+  `kind: set` bundle that lists the upstream agent workload (without that
+  `requires`) alongside `snyk/snyk-evo-ads`.
 
 - **Order hooks after Snyk when present (`integrates`)**: a standalone mixin
   that should still work without Snyk can declare
@@ -288,14 +302,19 @@ sbx run "$PWD/examples/platform-workload" --kit "$PWD" -e SNYK_TOKEN
   lifecycle hooks are ordered after Snyk's regardless of `--kit` flag order —
   for example to install organization agent rules and Git/Gitleaks `pre-commit`
   hooks and assert that Snyk's binaries and Dependency Firewall configuration
-  are intact:
+  are intact (after setting the `SNYK_DF_TOKEN` custom secret per
+  [Dependency Firewall](#dependency-firewall-preview)):
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.335 \
+sbx run docker.io/sbx/claude:2.1.267 \
   --kit "$PWD/examples/org-agent-policy-mixin" \
   --kit "$PWD" \
   -e SNYK_COMPONENTS=scan,firewall \
-  -e SNYK_TENANT_ID
+  -e SNYK_TENANT_ID \
+  --deny-network registry.npmjs.org \
+  --deny-network registry.yarnpkg.com \
+  --deny-network pypi.org \
+  --deny-network files.pythonhosted.org
 ```
 
   See [`examples/org-agent-policy-mixin/`](./examples/org-agent-policy-mixin/org-agent-policy-mixin.yaml).
@@ -303,12 +322,6 @@ sbx run docker.io/sbx/claude:2.1.335 \
   do not add registries or modify `~/.npmrc`, `PIP_INDEX_URL`, or pip/uv
   configuration files; route internal packages through the firewall or
   organization policy instead.
-  Note that this mixin also declares `integrates: ["claude", "cursor", "codex"]`
-  so its Agent Guard setup runs after upstream agent workloads seed their
-  settings files; when layering on top of an upstream agent workload that
-  provides `claude`, `cursor`, or `codex`, place post-Snyk hooks in a mixin (or
-  a `kind: set` bundle) rather than on a workload that also provides that agent
-  name.
 
 - **Reject duplicate copies**: v3 allows at most one provider per capability
   name, so accidentally combining two copies of this mixin from `1.3.0` or

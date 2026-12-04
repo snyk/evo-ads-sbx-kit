@@ -214,6 +214,32 @@ class ResolveComponentsStepTests(KitTestCase):
         self.assertIn('hooks stay inactive', result.stdout)
         self.assertIn('sandbox is recreated', result.stdout)
 
+    def test_missing_flock_fails_authenticated_scan_warns_unauthenticated_and_ignores_non_scan(self):
+        script = extract_step('Resolve requested Snyk components')
+        no_flock_bin = self.home / 'no-flock-bin'
+        no_flock_bin.mkdir()
+        for tool in ('sh', 'tr', 'dirname'):
+            src = shutil.which(tool)
+            self.assertIsNotNone(src, tool)
+            (no_flock_bin / tool).symlink_to(src)
+
+        for creds in ({'SNYK_TOKEN': 'token'}, {'SNYK_ADS_PUSH_KEY': 'key'}):
+            with self.subTest(creds=creds):
+                res = self.run_shell(script, PATH=str(no_flock_bin), SNYK_COMPONENTS='scan', **creds)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn('ERROR scan requested with credentials, but flock was not found', res.stderr)
+
+        unauth = self.run_shell(script, PATH=str(no_flock_bin), SNYK_COMPONENTS='scan')
+        self.assertEqual(unauth.returncode, 0, unauth.stderr)
+        self.assertIn('WARNING flock not found', unauth.stderr)
+
+        for components in ('studio', 'firewall', 'guard'):
+            with self.subTest(components=components):
+                other = self.run_shell(script, PATH=str(no_flock_bin),
+                                       SNYK_COMPONENTS=components, SNYK_TOKEN='token')
+                self.assertEqual(other.returncode, 0, other.stderr)
+                self.assertEqual(other.stderr, '')
+
 
 class InstallAgentScanShTests(KitTestCase):
     """Scan and Guard share a checksum-verified binary from one release."""
@@ -458,7 +484,7 @@ class InstallStudioStepTests(KitTestCase):
 
 
 class RecurringScanGatingTests(KitTestCase):
-    """Exercise real startup credential gates, omitting only logging and flock."""
+    """Exercise real startup credential and flock gates, omitting only logging."""
 
     def setUp(self):
         super().setUp()
@@ -467,6 +493,7 @@ class RecurringScanGatingTests(KitTestCase):
         self.agent_scan.parent.mkdir(parents=True)
         self.agent_scan.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/scans"\n')
         self.agent_scan.chmod(0o755)
+        self.executable('flock', 'exit 0\n')
         self.executable('timeout', 'shift; exec "$@"\n')
         self.executable('sleep', 'exit 1\n')
 
@@ -495,6 +522,31 @@ class RecurringScanGatingTests(KitTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = (self.home / 'scans').read_text().splitlines()
         self.assertEqual(calls, ['help', 'scan --machine-id docker-sbx:test:123'])
+
+    def test_flock_checked_only_after_scan_and_auth_gates(self):
+        (self.bin / 'flock').unlink()
+        no_flock_bin = self.home / 'no-flock-bin'
+        no_flock_bin.mkdir()
+        for tool in ('sh', 'tr', 'dirname', 'mkdir'):
+            src = shutil.which(tool)
+            self.assertIsNotNone(src, tool)
+            (no_flock_bin / tool).symlink_to(src)
+
+        studio = self.run_shell(self.script, shell='/bin/bash', PATH=str(no_flock_bin),
+                                SNYK_COMPONENTS='studio', SNYK_TOKEN='token')
+        self.assertIn('SKIP scan not requested', studio.stdout)
+        self.assertNotIn('flock not found', studio.stdout)
+
+        unauth = self.run_shell(self.script, shell='/bin/bash', PATH=str(no_flock_bin),
+                                SNYK_COMPONENTS='scan')
+        self.assertIn('SKIP no SNYK_TOKEN or SNYK_ADS_PUSH_KEY supplied', unauth.stdout)
+        self.assertNotIn('flock not found', unauth.stdout)
+
+        authed = self.run_shell(self.script, shell='/bin/bash', PATH=str(no_flock_bin),
+                                SNYK_COMPONENTS='scan', SNYK_TOKEN='token')
+        self.assertEqual(authed.returncode, 0, authed.stderr)
+        self.assertIn('SKIP flock not found', authed.stdout)
+        self.assertFalse((self.home / 'scans').exists())
 
 
 class RecurringScanArgumentsTests(KitTestCase):
@@ -674,101 +726,169 @@ class ProvidesAndExamplesTests(KitTestCase):
         # cycles whenever a Debian/Ubuntu customer workload requires com.snyk/evo-ads.
         self.assertEqual(requires, [])
 
-    def test_startup_skips_cleanly_when_flock_missing(self):
-        text = extract_step('Upload Snyk agent-scan inventory every 15 minutes')
-        body = text[text.index('command -v flock'):text.index('COMPONENTS_OUTPUT=')]
-        result = subprocess.run(
-            ['/bin/bash', '-c', body],
-            env={'HOME': str(self.home), 'PATH': str(self.bin)},
-            capture_output=True, text=True, timeout=15,
+    def _example_hook(self, path, desc, npmrc, profile):
+        return extract_step(desc, path).replace(
+            '/home/agent/.npmrc', str(npmrc)
+        ).replace(
+            '/etc/sandbox-persistent.sh', str(profile)
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('flock not found', result.stdout)
 
     def test_example_kits_verify_snyk_setup_without_modifying_firewall_configs(self):
         workload = ROOT / 'examples/platform-workload/platform-workload.yaml'
         mixin = ROOT / 'examples/org-agent-policy-mixin/org-agent-policy-mixin.yaml'
         workload_text = workload.read_text()
+        mixin_text = mixin.read_text()
         self.assertIn('requires: ["com.snyk/evo-ads"]', workload_text)
         self.assertIn('\n      startup:\n', workload_text)
         self.assertNotIn('\n      install:\n', workload_text)
-        self.assertIn('integrates: ["com.snyk/evo-ads"]', mixin.read_text())
+        self.assertIn('integrates: ["com.snyk/evo-ads"]', mixin_text)
+        for text in (workload_text, mixin_text):
+            self.assertNotIn('SNYK_DF_NPMRC', text)
+            self.assertNotIn('SNYK_DF_PROFILE', text)
 
         self.agent_scan.parent.mkdir(parents=True)
         self.agent_scan.write_text('#!/bin/sh\nexit 0\n')
         self.agent_scan.chmod(0o755)
         npmrc = self.home / '.npmrc'
         profile = self.home / 'profile'
-        firewall = self.run_shell(
-            'sh "$HOME/.snyk-kit/configure-firewall.sh"',
-            SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
-            SNYK_DF_NPMRC=str(npmrc),
-            SNYK_DF_PROFILE=str(profile),
-        )
-        self.assertEqual(firewall.returncode, 0, firewall.stderr)
-        expected_npmrc = npmrc.read_text()
-        expected_profile = profile.read_text()
 
-        for path, desc in (
-            (workload, 'Verify Snyk baseline and configure organization git hooks'),
-            (mixin, 'Install organization git pre-commit policy and verify Snyk setup'),
-        ):
-            with self.subTest(kit=path.parent.name):
-                hook = extract_step(desc, path)
-                res = self.run_shell(
-                    hook,
-                    SNYK_COMPONENTS='scan,firewall',
-                    SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
-                    SNYK_DF_NPMRC=str(npmrc),
-                    SNYK_DF_PROFILE=str(profile),
-                )
-                self.assertEqual(res.returncode, 0, res.stderr)
-                self.assertIn('verified agent-scan binary is installed', res.stdout)
-                self.assertIn('verified Snyk Dependency Firewall config is intact', res.stdout)
-                self.assertEqual(npmrc.read_text(), expected_npmrc)
-                self.assertEqual(profile.read_text(), expected_profile)
-                self.assertTrue(os.access(self.home / '.config/git/hooks/pre-commit', os.X_OK))
+        for snyk_api in ('', 'https://api.eu.snyk.io/'):
+            firewall = self.run_shell(
+                'sh "$HOME/.snyk-kit/configure-firewall.sh"',
+                SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
+                SNYK_API=snyk_api,
+                SNYK_DF_NPMRC=str(npmrc),
+                SNYK_DF_PROFILE=str(profile),
+            )
+            self.assertEqual(firewall.returncode, 0, firewall.stderr)
+            expected_npmrc = npmrc.read_text()
+            expected_profile = profile.read_text()
 
+            for path, desc in (
+                (workload, 'Verify Snyk post-install baseline'),
+                (mixin, 'Install organization git pre-commit policy and verify Snyk setup'),
+            ):
+                with self.subTest(kit=path.parent.name, snyk_api=snyk_api):
+                    hook = self._example_hook(path, desc, npmrc, profile)
+                    res = self.run_shell(
+                        hook,
+                        SNYK_COMPONENTS='scan,firewall',
+                        SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
+                        SNYK_API=snyk_api,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertIn('verified agent-scan binary is installed', res.stdout)
+                    self.assertIn('verified Snyk Dependency Firewall config is intact', res.stdout)
+                    self.assertEqual(npmrc.read_text(), expected_npmrc)
+                    self.assertEqual(profile.read_text(), expected_profile)
+
+        # Only org-agent-policy-mixin owns the global git pre-commit hook.
         self.assertTrue((self.home / '.config/gitleaks/gitleaks.toml').is_file())
+        self.assertTrue(os.access(self.home / '.config/git/hooks/pre-commit', os.X_OK))
 
-    def test_org_policy_mixin_fails_if_ordered_before_snyk_or_if_extra_registry_added(self):
+    def test_example_verifiers_reject_tampered_npmrc_and_profile(self):
+        workload = ROOT / 'examples/platform-workload/platform-workload.yaml'
         mixin = ROOT / 'examples/org-agent-policy-mixin/org-agent-policy-mixin.yaml'
-        hook = extract_step('Install organization git pre-commit policy and verify Snyk setup', mixin)
+        npmrc = self.home / '.npmrc'
+        profile = self.home / 'profile'
 
         # Missing agent-scan binary (as would happen if the hook ran before snyk-evo-ads)
-        before_scan = self.run_shell(hook, SNYK_COMPONENTS='scan')
+        mixin_hook = self._example_hook(
+            mixin, 'Install organization git pre-commit policy and verify Snyk setup', npmrc, profile)
+        before_scan = self.run_shell(mixin_hook, SNYK_COMPONENTS='scan')
         self.assertNotEqual(before_scan.returncode, 0)
         self.assertIn('expected agent-scan binary', before_scan.stderr)
 
-        # Extra registry added to ~/.npmrc violates the single-registry check
-        npmrc = self.home / '.npmrc'
-        profile = self.home / 'profile'
-        self.run_shell(
-            'sh "$HOME/.snyk-kit/configure-firewall.sh"',
-            SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
-            SNYK_DF_NPMRC=str(npmrc),
-            SNYK_DF_PROFILE=str(profile),
-        )
-        npmrc.write_text(npmrc.read_text() + '@other:registry=https://registry.example.com/\n')
-        tampered = self.run_shell(
-            hook,
-            SNYK_COMPONENTS='firewall',
-            SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
-            SNYK_DF_NPMRC=str(npmrc),
-            SNYK_DF_PROFILE=str(profile),
-        )
-        self.assertNotEqual(tampered.returncode, 0)
-        self.assertIn('not single-registry', tampered.stderr)
+        for path, desc in (
+            (workload, 'Verify Snyk post-install baseline'),
+            (mixin, 'Install organization git pre-commit policy and verify Snyk setup'),
+        ):
+            hook = self._example_hook(path, desc, npmrc, profile)
+            for mutation, expected_err in (
+                ('extra_registry', 'not single-registry'),
+                ('wrong_host', 'not single-registry'),
+                ('missing_uv_export', 'shell profile config missing or overridden'),
+                ('missing_end_marker', 'shell profile config missing or overridden'),
+                ('override_after_block', 'shell profile config missing or overridden'),
+            ):
+                with self.subTest(kit=path.parent.name, mutation=mutation):
+                    self.run_shell(
+                        'sh "$HOME/.snyk-kit/configure-firewall.sh"',
+                        SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
+                        SNYK_DF_NPMRC=str(npmrc),
+                        SNYK_DF_PROFILE=str(profile),
+                    )
+                    if mutation == 'extra_registry':
+                        npmrc.write_text(npmrc.read_text() + '@other:registry=https://registry.example.com/\n')
+                    elif mutation == 'wrong_host':
+                        npmrc.write_text(npmrc.read_text().replace('https://api.snyk.io/', 'https://evil.example.com/'))
+                    elif mutation == 'missing_uv_export':
+                        profile.write_text('\n'.join(
+                            line for line in profile.read_text().splitlines()
+                            if 'UV_DEFAULT_INDEX' not in line) + '\n')
+                    elif mutation == 'missing_end_marker':
+                        profile.write_text(profile.read_text().replace('# snyk-df end\n', ''))
+                    elif mutation == 'override_after_block':
+                        profile.write_text(profile.read_text() + 'export PIP_INDEX_URL="https://pypi.org/simple"\n')
 
-    def test_org_policy_mixin_works_standalone_without_snyk(self):
+                    tampered = self.run_shell(
+                        hook,
+                        SNYK_COMPONENTS='firewall',
+                        SNYK_TENANT_ID=ConfigureFirewallShTests.TENANT,
+                    )
+                    self.assertNotEqual(tampered.returncode, 0)
+                    self.assertIn(expected_err, tampered.stderr)
+
+    def test_org_policy_mixin_works_standalone_and_pre_commit_handles_env_and_gitleaks(self):
         shutil.rmtree(self.home / '.snyk-kit')
         mixin = ROOT / 'examples/org-agent-policy-mixin/org-agent-policy-mixin.yaml'
-        hook = extract_step('Install organization git pre-commit policy and verify Snyk setup', mixin)
+        hook = self._example_hook(
+            mixin, 'Install organization git pre-commit policy and verify Snyk setup',
+            self.home / '.npmrc', self.home / 'profile')
+        # Put a mock gitleaks on PATH to ensure .env / private-key checks still run first
+        # and gitleaks is invoked afterward on clean commits.
+        self.executable('gitleaks', 'printf "%s\\n" "$*" >> "$HOME/gitleaks-calls"\n')
+
         res = self.run_shell(hook)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertTrue((self.home / '.config/gitleaks/gitleaks.toml').is_file())
         self.assertTrue(os.access(self.home / '.config/git/hooks/pre-commit', os.X_OK))
         self.assertIn(str(self.home / '.config/git/hooks'), (self.home / '.gitconfig').read_text())
+
+        repo = self.home / 'repo'
+        repo.mkdir()
+        init = self.run_shell(
+            f'cd "{repo}" && git init -q && git config user.name T && git config user.email t@e')
+        self.assertEqual(init.returncode, 0, init.stderr)
+
+        # 1. Staging .env is blocked even when gitleaks is installed.
+        add_env = self.run_shell(f'cd "{repo}" && echo SECRET=1 > .env && git add .env && git commit -m env')
+        self.assertNotEqual(add_env.returncode, 0)
+        self.assertIn('blocked staged .env file', add_env.stderr)
+        self.assertFalse((self.home / 'gitleaks-calls').exists())
+        self.run_shell(f'cd "{repo}" && git reset -q .env && rm -f .env')
+
+        # 2. Staging .env.example is permitted and invokes gitleaks afterward.
+        add_example = self.run_shell(
+            f'cd "{repo}" && echo FOO=bar > .env.example && git add .env.example && git commit -m example')
+        self.assertEqual(add_example.returncode, 0, add_example.stderr)
+        self.assertTrue((self.home / 'gitleaks-calls').exists())
+
+        # 3. Deleting a tracked .env (e.g. committed earlier with --no-verify) is permitted.
+        seed_tracked_env = self.run_shell(
+            f'cd "{repo}" && echo OLD=1 > .env && git add .env && git commit --no-verify -m seed')
+        self.assertEqual(seed_tracked_env.returncode, 0, seed_tracked_env.stderr)
+        rm_env = self.run_shell(f'cd "{repo}" && git rm -q .env && git commit -m remove-env')
+        self.assertEqual(rm_env.returncode, 0, rm_env.stderr)
+
+        # 4. Staging a PEM private key is blocked before gitleaks runs.
+        (self.home / 'gitleaks-calls').unlink()
+        key_header = '-----BEGIN ' + 'PRIVATE KEY-----'
+        add_key = self.run_shell(
+            f'cd "{repo}" && printf "%s\\n" "{key_header}" > key.txt && git add key.txt && git commit -m key')
+        self.assertNotEqual(add_key.returncode, 0)
+        self.assertIn('blocked staged private key', add_key.stderr)
+        self.assertFalse((self.home / 'gitleaks-calls').exists())
 
 
 if __name__ == '__main__':
