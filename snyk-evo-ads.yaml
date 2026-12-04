@@ -131,11 +131,7 @@ capabilities:
               echo "snyk-ads: no SNYK_TOKEN or SNYK_ADS_PUSH_KEY supplied; binaries install, but Agent Scan/Agent Guard hooks stay inactive until a credential is set and the sandbox is recreated."
             fi
             if [ "$scan" = 1 ] && ! command -v flock >/dev/null 2>&1; then
-              if [ "$auth_mode" != none ]; then
-                echo "snyk-ads: ERROR scan requested with credentials, but flock was not found; install the util-linux package on the base image so recurring Agent Scan uploads can run." >&2
-                exit 1
-              fi
-              echo "snyk-ads: WARNING flock not found; install util-linux on the base image before enabling recurring Agent Scan uploads." >&2
+              echo "snyk-ads: WARNING flock (util-linux) not found; recurring Agent Scan inventory scans will NOT run in this sandbox. Use a base image with util-linux or install flock to enable recurring scans." >&2
             fi
 
         - description: "Install Agent Scan and/or Agent Guard"

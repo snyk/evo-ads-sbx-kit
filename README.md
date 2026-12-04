@@ -443,7 +443,7 @@ none). Agent Scan and Agent Guard always share
 | Sandbox creation fails immediately with a `snyk-ads: ERROR` | `SNYK_COMPONENTS` itself — an unknown component name, or a value that resolves to none (see [Components](#components)) |
 | Binary installed but Agent Scan / Agent Guard hooks inactive | Missing credential for that component — install logs say so; set it and recreate the sandbox |
 | No Agent Scan binary | Whether `scan` was actually requested in `SNYK_COMPONENTS` |
-| No recurring output | Startup log and sbx version |
+| No recurring output | Startup log, `flock` (`util-linux`) on the base image, and sbx version |
 | `npm install` or `pip` gets 401 from `api.snyk.io` with `firewall` selected | The `SNYK_DF_TOKEN` custom secret: `sbx secret ls` should list `api.snyk.io`; set it and recreate the sandbox |
 | 403 `Snyk Malicious Code Defense not enabled for tenant` | The tenant lacks the Application Supply Chain entitlement, or `SNYK_TENANT_ID` points at the wrong tenant |
 | npm `ETARGET` or `Blocked … Cooldown policy` | Expected: a policy held back that version; npm resolves the newest allowed one |

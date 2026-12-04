@@ -214,7 +214,7 @@ class ResolveComponentsStepTests(KitTestCase):
         self.assertIn('hooks stay inactive', result.stdout)
         self.assertIn('sandbox is recreated', result.stdout)
 
-    def test_missing_flock_fails_authenticated_scan_warns_unauthenticated_and_ignores_non_scan(self):
+    def test_missing_flock_warns_without_failing_in_all_auth_modes_and_ignores_non_scan(self):
         script = extract_step('Resolve requested Snyk components')
         no_flock_bin = self.home / 'no-flock-bin'
         no_flock_bin.mkdir()
@@ -223,15 +223,16 @@ class ResolveComponentsStepTests(KitTestCase):
             self.assertIsNotNone(src, tool)
             (no_flock_bin / tool).symlink_to(src)
 
-        for creds in ({'SNYK_TOKEN': 'token'}, {'SNYK_ADS_PUSH_KEY': 'key'}):
+        expected_warning = (
+            'snyk-ads: WARNING flock (util-linux) not found; recurring Agent Scan '
+            'inventory scans will NOT run in this sandbox. Use a base image with '
+            'util-linux or install flock to enable recurring scans.'
+        )
+        for creds in ({}, {'SNYK_TOKEN': 'token'}, {'SNYK_ADS_PUSH_KEY': 'key'}):
             with self.subTest(creds=creds):
                 res = self.run_shell(script, PATH=str(no_flock_bin), SNYK_COMPONENTS='scan', **creds)
-                self.assertNotEqual(res.returncode, 0)
-                self.assertIn('ERROR scan requested with credentials, but flock was not found', res.stderr)
-
-        unauth = self.run_shell(script, PATH=str(no_flock_bin), SNYK_COMPONENTS='scan')
-        self.assertEqual(unauth.returncode, 0, unauth.stderr)
-        self.assertIn('WARNING flock not found', unauth.stderr)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(res.stderr.strip(), expected_warning)
 
         for components in ('studio', 'firewall', 'guard'):
             with self.subTest(components=components):
