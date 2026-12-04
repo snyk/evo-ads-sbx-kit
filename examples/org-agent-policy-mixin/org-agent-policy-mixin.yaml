@@ -1,0 +1,135 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: Example Organization Agent Policy
+description: "Sample customer mixin that integrates with Snyk Evo ADS to run after Snyk setup, assert Snyk baseline state, and install organization agent rules and git pre-commit checks"
+sourceUrl: https://github.com/snyk/evo-ads-sbx-kit/tree/main/examples/org-agent-policy-mixin
+licenses:
+  - Apache-2.0
+version: "1.0.0"
+
+# Optional ordering edge: composes standalone without Snyk Evo ADS, and when
+# both are present runs after Snyk's install hooks so it can verify Snyk's
+# binaries and untouched Dependency Firewall config before starting the agent.
+#
+# Note: the firewall file checks follow snyk-evo-ads's current file layout
+# (/home/agent/.npmrc and the # snyk-df block in /etc/sandbox-persistent.sh)
+# rather than a versioned schema. Global core.hooksPath applies across every
+# repository in the sandbox and overrides repository-local .git/hooks.
+integrates: ["com.snyk/evo-ads"]
+
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - description: "Install organization git pre-commit policy and verify Snyk setup"
+          user: "1000"
+          env: [SNYK_COMPONENTS, SNYK_TENANT_ID, SNYK_API]
+          command: |
+            set -eu
+            if [ -f "$HOME/.snyk-kit/resolve-components.sh" ]; then
+              COMPONENTS_OUTPUT="$(sh "$HOME/.snyk-kit/resolve-components.sh")"
+              eval "$COMPONENTS_OUTPUT"
+              if [ "$scan" = 1 ] || [ "$guard" = 1 ]; then
+                if [ ! -x "$HOME/.local/share/snyk-agent-scan/agent-scan" ]; then
+                  echo "org-agent-policy: ERROR expected agent-scan binary from snyk-evo-ads before org policy hook" >&2
+                  exit 1
+                fi
+                echo "org-agent-policy: verified agent-scan binary is installed"
+              fi
+              if [ "$studio" = 1 ]; then
+                if [ ! -x "$HOME/.local/share/snyk-studio/snyk-studio-installer" ]; then
+                  echo "org-agent-policy: ERROR expected snyk-studio-installer binary from snyk-evo-ads before org policy hook" >&2
+                  exit 1
+                fi
+                echo "org-agent-policy: verified snyk-studio-installer binary is installed"
+              fi
+              if [ "$firewall" = 1 ] && [ -n "${SNYK_TENANT_ID:-}" ]; then
+                api="${SNYK_API:-https://api.snyk.io}"
+                api="${api%/}"
+                case "$api" in
+                  https://*) ;;
+                  *)
+                    echo "org-agent-policy: ERROR SNYK_API must be an https:// URL" >&2
+                    exit 1
+                    ;;
+                esac
+                expected_registry="${api}/hidden/tenants/${SNYK_TENANT_ID}/registry"
+                expected_host_path="${expected_registry#https://}"
+                npmrc=/home/agent/.npmrc
+                profile=/etc/sandbox-persistent.sh
+                if [ ! -f "$npmrc" ] ||
+                   ! grep -qxF "registry=${expected_registry}/npm_portable/" "$npmrc" ||
+                   ! grep -qxF "//${expected_host_path}/npm_portable/:_authToken=\${SNYK_DF_TOKEN}" "$npmrc" ||
+                   [ "$(grep -c 'registry=' "$npmrc")" != "1" ]; then
+                  echo "org-agent-policy: ERROR Snyk Dependency Firewall ~/.npmrc config missing or not single-registry" >&2
+                  exit 1
+                fi
+                if [ ! -f "$profile" ] || ! awk -v host="$expected_host_path" '
+                  $0 == "# snyk-df begin" {
+                    if (begins > 0 || in_block) exit 1
+                    begins++; in_block = 1; next
+                  }
+                  $0 == "# snyk-df end" {
+                    if (!in_block) exit 1
+                    ends++; in_block = 0; after_block = 1; next
+                  }
+                  in_block {
+                    if ($0 == "export PIP_INDEX_URL=\"https://snyk:${SNYK_DF_TOKEN:-}@" host "/pypi/simple/\"") pip = 1
+                    else if ($0 == "export UV_INDEX_URL=\"$PIP_INDEX_URL\"") uv = 1
+                    else if ($0 == "export UV_DEFAULT_INDEX=\"$PIP_INDEX_URL\"") uv_def = 1
+                    next
+                  }
+                  after_block && $0 !~ /^[[:space:]]*#/ {
+                    if ($0 ~ /(^|[[:space:];])(export[[:space:]]+|unset[[:space:]]+)?(PIP_INDEX_URL|UV_INDEX_URL|UV_DEFAULT_INDEX)(=|[[:space:];]|$)/) {
+                      overridden = 1
+                    }
+                  }
+                  END {
+                    if (begins != 1 || ends != 1 || in_block || !pip || !uv || !uv_def || overridden) exit 1
+                  }
+                ' "$profile"; then
+                  echo "org-agent-policy: ERROR Snyk Dependency Firewall shell profile config missing or overridden" >&2
+                  exit 1
+                fi
+                echo "org-agent-policy: verified Snyk Dependency Firewall config is intact"
+              fi
+            fi
+
+            mkdir -p "$HOME/.config/gitleaks" "$HOME/.config/git/hooks"
+            cat > "$HOME/.config/gitleaks/gitleaks.toml" <<'TOML'
+            title = "Organization sandbox secret policy"
+
+            [extend]
+            useDefault = true
+            TOML
+
+            cat > "$HOME/.config/git/hooks/pre-commit" <<'HOOK'
+            #!/bin/sh
+            set -eu
+            if git diff --cached --name-only --diff-filter=ACMR |
+               grep -E '(^|/)\.env(\.[^/]+)?$' |
+               grep -Evq '(^|/)\.env\.(example|sample|template)$'; then
+              echo "org-agent-policy: blocked staged .env file" >&2
+              exit 1
+            fi
+            if git diff --cached --diff-filter=ACMR -U0 |
+               grep -Eq '^\+.*-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'; then
+              echo "org-agent-policy: blocked staged private key" >&2
+              exit 1
+            fi
+            if command -v gitleaks >/dev/null 2>&1; then
+              gitleaks protect --staged --redact --config "$HOME/.config/gitleaks/gitleaks.toml"
+            fi
+            HOOK
+            chmod 0755 "$HOME/.config/git/hooks/pre-commit"
+            git config --global core.hooksPath "$HOME/.config/git/hooks"
+            echo "org-agent-policy: configured ~/.config/gitleaks/gitleaks.toml and global git pre-commit hook"
+
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      content: |
+        ## Organization agent policy
+
+        - Never commit `.env` files, API tokens, or private keys; leave the global Git `core.hooksPath` (`~/.config/git/hooks`) enabled and do not pass `--no-verify`.
+        - Do not modify `~/.npmrc`, `/etc/sandbox-persistent.sh`, `PIP_INDEX_URL`, `UV_INDEX_URL`, or pip/uv configuration files, and never add extra or scoped package registries. When Snyk Dependency Firewall is enabled, it must remain the single package registry.

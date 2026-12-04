@@ -21,7 +21,7 @@ configuration: what gets installed is exactly what you ask for.
 Use the published v3 kit with your agent:
 
 ```bash
-sbx run <agent> --kit snyk/snyk-evo-ads:1.2.0
+sbx run <agent> --kit snyk/snyk-evo-ads:1.3.0
 ```
 
 Credentials are supplied explicitly with `-e`: add `-e SNYK_TOKEN` for
@@ -55,6 +55,7 @@ snyk-evo-ads/
 ├── snyk-evo-ads.yaml
 ├── snyk-evo-ads.dockerfile
 ├── snyk-evo-ads-context.md
+├── examples/        # Sample workload and mixin kits using requires / integrates
 ├── files/home/
 │   ├── .snyk-kit/   # Component selection, auth, and download helpers
 │   └── corp-ca/     # Optional corporate root certificates
@@ -202,6 +203,12 @@ under centralized governance. They are passed at creation rather than declared
 by the kit, because a kit-level deny would also apply to sandboxes that do not
 select `firewall`.
 
+Snyk Dependency Firewall must remain the single package registry in the
+sandbox. Customer workloads and mixins must not add extra or scoped registries
+or modify `~/.npmrc`, `PIP_INDEX_URL`, `UV_INDEX_URL`, `UV_DEFAULT_INDEX`, or
+pip/uv configuration files; internal packages should go through the firewall or
+organization policy.
+
 Check a running sandbox with the live probe:
 
 ```bash
@@ -241,6 +248,90 @@ sbx run docker.io/sbx/claude:2.1.267 \
   -e SNYK_API=https://api.au.snyk.io
 ```
 
+## Composing with custom workload and mixin kits
+
+Starting in `1.3.0`, this mixin declares:
+
+```yaml
+provides: ["com.snyk/evo-ads@1.3.0"]
+```
+
+In Sandbox Kit v3, composition is a closed-set check and lifecycle hooks run in
+dependency order (providers before the kits that require or integrate with
+them), never in `--kit` flag order. Declaring `com.snyk/evo-ads` unlocks three
+behaviors for platform teams:
+
+> [!NOTE]
+> On sbx 0.55.0, a `kind: workload` kit's own **install** hooks run before the
+> install hooks of the mixins it requires. Put checks that depend on Snyk being
+> installed in a **startup** hook (which runs after every install hook has
+> finished), or in a companion mixin that uses `integrates`. Ordering between
+> mixins works as described.
+
+- **Enforce that Snyk is present (`requires`)**: a custom `kind: workload` kit
+  (or companion mixin) can declare `requires: ["com.snyk/evo-ads"]` — or add a
+  version constraint such as `requires: ["com.snyk/evo-ads >= 1.3.0"]` — so
+  sandbox creation fails if this mixin is omitted (`requires` checks kit
+  presence in the resolved set, not whether credentials or specific
+  `SNYK_COMPONENTS` are supplied). See
+  [`examples/platform-workload/`](./examples/platform-workload/platform-workload.yaml)
+  for a complete workload kit that requires Snyk and, in a foreground `startup`
+  hook, verifies that Snyk's post-install baseline is in place (skipping the
+  Dependency Firewall check when `firewall` is not selected or `SNYK_TENANT_ID`
+  is unset, and blocking subsequent boots if the verified files are later
+  modified):
+
+```bash
+sbx run "$PWD/examples/platform-workload" --kit "$PWD" -e SNYK_TOKEN
+```
+
+  Because `snyk-evo-ads.yaml` declares `integrates: ["claude", "cursor", "codex"]`
+  so Agent Guard hooks install after upstream agent settings seeds, a custom
+  `kind: workload` kit that itself provides `claude`, `cursor`, or `codex`
+  cannot also declare `requires: ["com.snyk/evo-ads"]` (or
+  `integrates: ["com.snyk/evo-ads"]`) — doing so forms a `workload <-> mixin`
+  dependency cycle under SPEC-v3 §5.3 / §9.5. Instead, put
+  `requires: ["com.snyk/evo-ads"]` on a companion mixin, or publish a
+  `kind: set` bundle that lists the upstream agent workload (without that
+  `requires`) alongside `snyk/snyk-evo-ads`.
+
+- **Order hooks after Snyk when present (`integrates`)**: a standalone mixin
+  that should still work without Snyk can declare
+  `integrates: ["com.snyk/evo-ads"]`. When composed alone with an agent
+  workload, it runs normally; when composed alongside `snyk-evo-ads`, its
+  lifecycle hooks are ordered after Snyk's regardless of `--kit` flag order —
+  for example to install organization agent rules and Git/Gitleaks `pre-commit`
+  hooks and assert that Snyk's binaries and Dependency Firewall configuration
+  are intact (after setting the `SNYK_DF_TOKEN` custom secret per
+  [Dependency Firewall](#dependency-firewall-preview)):
+
+```bash
+sbx run docker.io/sbx/claude:2.1.267 \
+  --kit "$PWD/examples/org-agent-policy-mixin" \
+  --kit "$PWD" \
+  -e SNYK_COMPONENTS=scan,firewall \
+  -e SNYK_TENANT_ID \
+  --deny-network registry.npmjs.org \
+  --deny-network registry.yarnpkg.com \
+  --deny-network pypi.org \
+  --deny-network files.pythonhosted.org
+```
+
+  See [`examples/org-agent-policy-mixin/`](./examples/org-agent-policy-mixin/org-agent-policy-mixin.yaml).
+  Custom kits must keep Snyk Dependency Firewall as the single package registry:
+  do not add registries or modify `~/.npmrc`, `PIP_INDEX_URL`, or pip/uv
+  configuration files; route internal packages through the firewall or
+  organization policy instead.
+
+- **Reject duplicate copies**: v3 allows at most one provider per capability
+  name, so accidentally combining two copies of this mixin from `1.3.0` or
+  later (for example, passing `--kit snyk/snyk-evo-ads` on top of a
+  `kind: set` that already bundles it) fails resolution immediately instead of
+  running setup twice. Older copies, including the legacy `sbx/snyk-evo-ads`
+  and `sbx/snyk-evo-ads-kit` listings, don't declare `provides` and are not
+  caught: don't combine them with this kit, because their files overwrite this
+  kit's and setup fails.
+
 ## Corporate certificates and network access
 
 ### Do you even need this?
@@ -268,7 +359,7 @@ certificates are supported.
 proxy's CA name):
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.2.0 \
+sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.3.0 \
   -e SNYK_CORP_CA_PEM="$(security find-certificate -a -c "Zscaler Root CA" -p /Library/Keychains/System.keychain)" \
   -e SNYK_TOKEN
 ```
@@ -276,7 +367,7 @@ sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.2.0 \
 **Linux, from a PEM file**:
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.2.0 \
+sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.3.0 \
   -e SNYK_CORP_CA_PEM="$(cat /path/to/ca.pem)" \
   -e SNYK_TOKEN
 ```
@@ -352,7 +443,7 @@ none). Agent Scan and Agent Guard always share
 | Sandbox creation fails immediately with a `snyk-ads: ERROR` | `SNYK_COMPONENTS` itself — an unknown component name, or a value that resolves to none (see [Components](#components)) |
 | Binary installed but Agent Scan / Agent Guard hooks inactive | Missing credential for that component — install logs say so; set it and recreate the sandbox |
 | No Agent Scan binary | Whether `scan` was actually requested in `SNYK_COMPONENTS` |
-| No recurring output | Startup log and sbx version |
+| No recurring output | Startup log, `flock` (`util-linux`) on the base image, and sbx version |
 | `npm install` or `pip` gets 401 from `api.snyk.io` with `firewall` selected | The `SNYK_DF_TOKEN` custom secret: `sbx secret ls` should list `api.snyk.io`; set it and recreate the sandbox |
 | 403 `Snyk Malicious Code Defense not enabled for tenant` | The tenant lacks the Application Supply Chain entitlement, or `SNYK_TENANT_ID` points at the wrong tenant |
 | npm `ETARGET` or `Blocked … Cooldown policy` | Expected: a policy held back that version; npm resolves the newest allowed one |
