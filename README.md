@@ -5,9 +5,7 @@
 
 # snyk-evo-ads
 
-A Docker Sandboxes mixin (`kind: mixin`), requiring **sbx 0.53.0 or later**.
-Earlier releases fail to run the `sbx/claude` agent kit used in the examples
-below (`agent "claude" is already registered`).
+A Docker Sandboxes mixin (`kind: mixin`), requiring **sbx 0.55.0 or later**.
 The kit installs whichever Snyk components you request — Agent Scan, Agent
 Guard, and/or Snyk Studio — directly from their public release channels, and
 can route npm, pip and uv through Snyk Dependency Firewall (preview). It
@@ -99,7 +97,7 @@ Export it first (`export SNYK_TOKEN=...`, or from a secrets manager such as
 ### Default: free-tier Agent Scan
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD" \
   --name "$(hostname)-sandbox-free" \
   -e SNYK_TOKEN
@@ -110,7 +108,7 @@ sbx run docker.io/sbx/claude:2.1.267 \
 ### Agent Scan + Agent Guard
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD" \
   --name "$(hostname)-sandbox" \
   -e SNYK_COMPONENTS=scan,guard \
@@ -124,7 +122,7 @@ install.
 ### All three components
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD" \
   --name "$(hostname)-sandbox-all" \
   -e SNYK_COMPONENTS=scan,guard,studio \
@@ -134,7 +132,7 @@ sbx run docker.io/sbx/claude:2.1.267 \
 ### Studio alone
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD" \
   --name "$(hostname)-sandbox-studio" \
   -e SNYK_COMPONENTS=studio
@@ -170,7 +168,7 @@ Then add `firewall` to `SNYK_COMPONENTS`, pass `SNYK_TENANT_ID`, and deny the
 public registries, so packages can only arrive through the firewall:
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD" \
   --name "$(hostname)-sandbox-firewall" \
   -e SNYK_COMPONENTS=scan,guard,firewall \
@@ -240,7 +238,7 @@ The kit passes it to `guard install --url` and to `scan` `--analysis-url`
 For example, to use the AU (`SNYK-AU-01`) instance:
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD" \
   --name "$(hostname)-sandbox" \
   -e SNYK_COMPONENTS=scan,guard \
@@ -306,7 +304,7 @@ sbx run "$PWD/examples/platform-workload" --kit "$PWD" -e SNYK_TOKEN
   [Dependency Firewall](#dependency-firewall-preview)):
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD/examples/org-agent-policy-mixin" \
   --kit "$PWD" \
   -e SNYK_COMPONENTS=scan,firewall \
@@ -359,7 +357,7 @@ certificates are supported.
 proxy's CA name):
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.3.0 \
+sbx run claude --kit snyk/snyk-evo-ads:1.3.0 \
   -e SNYK_CORP_CA_PEM="$(security find-certificate -a -c "Zscaler Root CA" -p /Library/Keychains/System.keychain)" \
   -e SNYK_TOKEN
 ```
@@ -367,7 +365,7 @@ sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.3.0 \
 **Linux, from a PEM file**:
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.3.0 \
+sbx run claude --kit snyk/snyk-evo-ads:1.3.0 \
   -e SNYK_CORP_CA_PEM="$(cat /path/to/ca.pem)" \
   -e SNYK_TOKEN
 ```
