@@ -119,6 +119,11 @@ Agent Guard hooks install directly, so the identity Agent Guard reports matches 
 — both use `docker-sbx:${SANDBOX_NAME}:${SANDBOX_ID}` — from the very first
 install.
 
+If your Evo MCP Governance policy blocks servers that aren't on your Allowed
+MCP Servers list, add the Snyk MCP server that Snyk Studio registers (named
+`Snyk`). Otherwise Agent Guard also blocks Studio's own MCP tools, such as
+`snyk_code_scan`.
+
 ### All three components
 
 ```bash
@@ -149,9 +154,9 @@ Snyk Dependency Firewall checks every package npm, pip and uv request
 against the tenant's policy before it installs: known malware is blocked,
 and versions inside a cooldown window are held back in favor of the newest
 allowed one. Each request appears in Evo under **Application Supply Chain >
-Install requests**. Dependency Firewall is an Experimental Preview; the
-tenant needs the Application Supply Chain entitlement. Find the tenant ID in
-Evo under **Application Supply Chain > Connections**.
+Install requests**. Dependency Firewall is in Open Preview and requires an
+Evo tenant. Find the tenant ID in Evo under **Application Supply Chain >
+Connections**.
 
 Add `firewall` to `SNYK_COMPONENTS`, pass `SNYK_TENANT_ID`, and pass your
 Snyk token as `SNYK_DF_TOKEN`. The firewall reads only `SNYK_DF_TOKEN`; it
@@ -461,7 +466,7 @@ none). Agent Scan and Agent Guard always share
 | No Agent Scan binary | Whether `scan` was actually requested in `SNYK_COMPONENTS` |
 | No recurring output | Startup log, `flock` (`util-linux`) on the base image, and sbx version |
 | `npm install` or `pip` gets 401 from `api.snyk.io` with `firewall` selected | `SNYK_DF_TOKEN` isn't set: pass `-e SNYK_DF_TOKEN="$SNYK_TOKEN"`, or, if you use the custom secret, check that `sbx secret ls` lists `api.snyk.io`; then recreate the sandbox |
-| 403 `Snyk Malicious Code Defense not enabled for tenant` | The tenant lacks the Application Supply Chain entitlement, or `SNYK_TENANT_ID` points at the wrong tenant |
+| 403 `Snyk Malicious Code Defense not enabled for tenant` | The tenant doesn't have Evo access, or `SNYK_TENANT_ID` points at the wrong tenant |
 | npm `ETARGET` or `Blocked … Cooldown policy` | Expected: a policy held back that version; npm resolves the newest allowed one |
 | Studio's hooks say the Snyk CLI isn't installed | The public npm registry was denied at creation (`--deny-network registry.npmjs.org`), so Studio couldn't install the CLI; recreate the sandbox without it and deny the registries afterwards with `sbx policy deny network --sandbox` (see [Dependency Firewall](#dependency-firewall-preview)) |
 | `sbx` asks to create a workspace directory named after a flag | A double hyphen became an em dash (`—`), usually from autocorrect when pasting; retype it as `--` |
