@@ -5,9 +5,7 @@
 
 # snyk-evo-ads
 
-A Docker Sandboxes mixin (`kind: mixin`), requiring **sbx 0.53.0 or later**.
-Earlier releases fail to run the `sbx/claude` agent kit used in the examples
-below (`agent "claude" is already registered`).
+A Docker Sandboxes mixin (`kind: mixin`), requiring **sbx 0.55.0 or later**.
 The kit installs whichever Snyk components you request — Agent Scan, Agent
 Guard, and/or Snyk Studio — directly from their public release channels, and
 can route npm, pip and uv through Snyk Dependency Firewall (preview). It
@@ -73,7 +71,7 @@ Select what to install with `SNYK_COMPONENTS`, a comma-separated list of
 | `scan` (Agent Scan) | `SNYK_TOKEN`, or `SNYK_ADS_PUSH_KEY` | Free-tier with a token, or enterprise upload with a push key |
 | `guard` (Agent Guard) | `SNYK_ADS_PUSH_KEY` | `SNYK_TENANT_ID` is optional — Agent Guard only needs it for the interactive push-key-minting flow this kit never uses |
 | `studio` (Snyk Studio) | none to install | Optional `SNYK_TOKEN` authenticates its Snyk CLI afterward |
-| `firewall` (Snyk Dependency Firewall, preview) | `SNYK_TENANT_ID`, plus an sbx custom secret for `SNYK_DF_TOKEN` | Routes npm, pip and uv through the tenant's Snyk registry; see [Dependency Firewall](#dependency-firewall-preview) |
+| `firewall` (Snyk Dependency Firewall, preview) | `SNYK_TENANT_ID` and `SNYK_DF_TOKEN` (your Snyk token, passed with `-e` or stored as an sbx custom secret) | Routes npm, pip and uv through the tenant's Snyk registry; see [Dependency Firewall](#dependency-firewall-preview) |
 
 Agent Scan and Agent Guard are the same `agent-scan` binary (downloaded once, from
 [github.com/snyk/agent-scan releases](https://github.com/snyk/agent-scan/releases),
@@ -99,7 +97,7 @@ Export it first (`export SNYK_TOKEN=...`, or from a secrets manager such as
 ### Default: free-tier Agent Scan
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD" \
   --name "$(hostname)-sandbox-free" \
   -e SNYK_TOKEN
@@ -110,7 +108,7 @@ sbx run docker.io/sbx/claude:2.1.267 \
 ### Agent Scan + Agent Guard
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD" \
   --name "$(hostname)-sandbox" \
   -e SNYK_COMPONENTS=scan,guard \
@@ -121,10 +119,15 @@ Agent Guard hooks install directly, so the identity Agent Guard reports matches 
 — both use `docker-sbx:${SANDBOX_NAME}:${SANDBOX_ID}` — from the very first
 install.
 
+If your Evo MCP Governance policy blocks servers that aren't on your Allowed
+MCP Servers list, add the Snyk MCP server that Snyk Studio registers (named
+`Snyk`). Otherwise Agent Guard also blocks Studio's own MCP tools, such as
+`snyk_code_scan`.
+
 ### All three components
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD" \
   --name "$(hostname)-sandbox-all" \
   -e SNYK_COMPONENTS=scan,guard,studio \
@@ -134,7 +137,7 @@ sbx run docker.io/sbx/claude:2.1.267 \
 ### Studio alone
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD" \
   --name "$(hostname)-sandbox-studio" \
   -e SNYK_COMPONENTS=studio
@@ -151,13 +154,52 @@ Snyk Dependency Firewall checks every package npm, pip and uv request
 against the tenant's policy before it installs: known malware is blocked,
 and versions inside a cooldown window are held back in favor of the newest
 allowed one. Each request appears in Evo under **Application Supply Chain >
-Install requests**. Dependency Firewall is an Experimental Preview; the
-tenant needs the Application Supply Chain entitlement. Find the tenant ID in
-Evo under **Application Supply Chain > Connections**.
+Install requests**. Dependency Firewall is in Open Preview and requires an
+Evo tenant. Find the tenant ID in Evo under **Application Supply Chain >
+Connections**.
 
-Store the Snyk token as an sbx custom secret, so the sandbox only ever sees a
-placeholder and the sbx proxy substitutes the real token on requests to
-`api.snyk.io`:
+Add `firewall` to `SNYK_COMPONENTS`, pass `SNYK_TENANT_ID`, and pass your
+Snyk token as `SNYK_DF_TOKEN`. The firewall reads only `SNYK_DF_TOKEN`; it
+does not fall back to `SNYK_TOKEN`, so without it npm and pip get 401 from
+the tenant registry:
+
+```bash
+sbx run claude \
+  --kit "$PWD" \
+  --name "$(hostname)-$(whoami)-sandbox" \
+  -e SNYK_COMPONENTS=scan,guard,studio,firewall \
+  -e SNYK_ADS_PUSH_KEY \
+  -e SNYK_TOKEN \
+  -e SNYK_DF_TOKEN="$SNYK_TOKEN" \
+  -e SNYK_TENANT_ID
+```
+
+Then deny the public registries for that sandbox, so packages can only arrive
+through the firewall. `sbx run` attaches to the agent, so run this from a
+second terminal once the sandbox is created:
+
+```bash
+sbx policy deny network --sandbox "$(hostname)-$(whoami)-sandbox" \
+  registry.npmjs.org,registry.yarnpkg.com,pypi.org,files.pythonhosted.org
+```
+
+> [!WARNING]
+> Don't pass these hosts with `--deny-network` on `sbx run` when `studio` is
+> selected. A deny set at creation also applies while the kit installs, so
+> Snyk Studio can't install the Snyk CLI from `registry.npmjs.org`. The install
+> step still reports success, but Studio's hooks then report that the Snyk CLI
+> isn't installed and nothing is scanned. Denying after creation, as above,
+> avoids this.
+
+The deny rules are per sandbox and can only narrow egress, so they are safe
+under centralized governance. The kit does not declare them, because a
+kit-level deny would also apply to sandboxes that do not select `firewall`.
+
+Passing `-e SNYK_DF_TOKEN` places the real token in the sandbox, where the
+agent can read it. To keep it out, store it as an sbx custom secret on the
+host before you create the sandbox, then drop the `-e SNYK_DF_TOKEN` line. The
+sandbox then only sees a placeholder, and the sbx proxy substitutes the real
+token on requests to `api.snyk.io`:
 
 ```bash
 printf '%s' "$SNYK_TOKEN" | sbx secret set-custom \
@@ -166,42 +208,20 @@ printf '%s' "$SNYK_TOKEN" | sbx secret set-custom \
 # sbx secret set-custom --host api.snyk.io --env SNYK_DF_TOKEN --ref "op://<vault>/<item>/<field>"
 ```
 
-Then add `firewall` to `SNYK_COMPONENTS`, pass `SNYK_TENANT_ID`, and deny the
-public registries, so packages can only arrive through the firewall:
-
-```bash
-sbx run docker.io/sbx/claude:2.1.267 \
-  --kit "$PWD" \
-  --name "$(hostname)-sandbox-firewall" \
-  -e SNYK_COMPONENTS=scan,guard,firewall \
-  -e SNYK_ADS_PUSH_KEY \
-  -e SNYK_TENANT_ID \
-  --deny-network registry.npmjs.org \
-  --deny-network registry.yarnpkg.com \
-  --deny-network pypi.org \
-  --deny-network files.pythonhosted.org
-```
-
 The kit writes `~/.npmrc` (registry `.../registry/npm_portable/`) and
 exports `PIP_INDEX_URL`, `UV_INDEX_URL` and `UV_DEFAULT_INDEX` (index
 `.../registry/pypi/simple/`) in every agent shell. Neither file contains the
-token: both reference `SNYK_DF_TOKEN`. Without a custom secret, passing
-`-e SNYK_DF_TOKEN="$SNYK_TOKEN"` also works but places the real token in the
-sandbox. The firewall hook runs after the kit's own installs, so Agent Scan
-and Studio still install from their public sources during setup; the firewall
-governs every package the agent installs once the sandbox is running. `SNYK_API` moves the
-registry host for other regions, for example `https://api.eu.snyk.io`.
+token: both reference `SNYK_DF_TOKEN`. The firewall hook runs after the kit's
+own installs, so Agent Scan and Studio still install from their public sources
+during setup; the firewall governs every package the agent installs once the
+sandbox is running. `SNYK_API` moves the registry host for other regions, for
+example `https://api.eu.snyk.io`.
 
 > [!IMPORTANT]
 > Without `SNYK_TENANT_ID`, the firewall step skips its configuration and the
 > install still reports success. Confirm it ran with
 > `sbx exec <sandbox-name> sh -c 'grep -rh snyk-df /var/log/sbx-kits/'`, which
 > should print `snyk-df: npm, pip and uv resolve through ...`, not `skipping`.
-
-The deny flags are per sandbox and can only narrow egress, so they are safe
-under centralized governance. They are passed at creation rather than declared
-by the kit, because a kit-level deny would also apply to sandboxes that do not
-select `firewall`.
 
 Snyk Dependency Firewall must remain the single package registry in the
 sandbox. Customer workloads and mixins must not add extra or scoped registries
@@ -240,7 +260,7 @@ The kit passes it to `guard install --url` and to `scan` `--analysis-url`
 For example, to use the AU (`SNYK-AU-01`) instance:
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD" \
   --name "$(hostname)-sandbox" \
   -e SNYK_COMPONENTS=scan,guard \
@@ -302,11 +322,12 @@ sbx run "$PWD/examples/platform-workload" --kit "$PWD" -e SNYK_TOKEN
   lifecycle hooks are ordered after Snyk's regardless of `--kit` flag order —
   for example to install organization agent rules and Git/Gitleaks `pre-commit`
   hooks and assert that Snyk's binaries and Dependency Firewall configuration
-  are intact (after setting the `SNYK_DF_TOKEN` custom secret per
-  [Dependency Firewall](#dependency-firewall-preview)):
+  are intact (with `SNYK_DF_TOKEN` supplied as described in
+  [Dependency Firewall](#dependency-firewall-preview); this example omits
+  `studio`, so denying the registries at creation is safe here):
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 \
+sbx run claude \
   --kit "$PWD/examples/org-agent-policy-mixin" \
   --kit "$PWD" \
   -e SNYK_COMPONENTS=scan,firewall \
@@ -359,7 +380,7 @@ certificates are supported.
 proxy's CA name):
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.3.0 \
+sbx run claude --kit snyk/snyk-evo-ads:1.3.0 \
   -e SNYK_CORP_CA_PEM="$(security find-certificate -a -c "Zscaler Root CA" -p /Library/Keychains/System.keychain)" \
   -e SNYK_TOKEN
 ```
@@ -367,7 +388,7 @@ sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.3.0 \
 **Linux, from a PEM file**:
 
 ```bash
-sbx run docker.io/sbx/claude:2.1.267 --kit snyk/snyk-evo-ads:1.3.0 \
+sbx run claude --kit snyk/snyk-evo-ads:1.3.0 \
   -e SNYK_CORP_CA_PEM="$(cat /path/to/ca.pem)" \
   -e SNYK_TOKEN
 ```
@@ -444,6 +465,9 @@ none). Agent Scan and Agent Guard always share
 | Binary installed but Agent Scan / Agent Guard hooks inactive | Missing credential for that component — install logs say so; set it and recreate the sandbox |
 | No Agent Scan binary | Whether `scan` was actually requested in `SNYK_COMPONENTS` |
 | No recurring output | Startup log, `flock` (`util-linux`) on the base image, and sbx version |
-| `npm install` or `pip` gets 401 from `api.snyk.io` with `firewall` selected | The `SNYK_DF_TOKEN` custom secret: `sbx secret ls` should list `api.snyk.io`; set it and recreate the sandbox |
-| 403 `Snyk Malicious Code Defense not enabled for tenant` | The tenant lacks the Application Supply Chain entitlement, or `SNYK_TENANT_ID` points at the wrong tenant |
+| `npm install` or `pip` gets 401 from `api.snyk.io` with `firewall` selected | `SNYK_DF_TOKEN` isn't set: pass `-e SNYK_DF_TOKEN="$SNYK_TOKEN"`, or, if you use the custom secret, check that `sbx secret ls` lists `api.snyk.io`; then recreate the sandbox |
+| 403 `Snyk Malicious Code Defense not enabled for tenant` | The tenant doesn't have Evo access, or `SNYK_TENANT_ID` points at the wrong tenant |
 | npm `ETARGET` or `Blocked … Cooldown policy` | Expected: a policy held back that version; npm resolves the newest allowed one |
+| Studio's hooks say the Snyk CLI isn't installed | The public npm registry was denied at creation (`--deny-network registry.npmjs.org`), so Studio couldn't install the CLI; recreate the sandbox without it and deny the registries afterwards with `sbx policy deny network --sandbox` (see [Dependency Firewall](#dependency-firewall-preview)) |
+| `sbx` asks to create a workspace directory named after a flag | A double hyphen became an em dash (`—`), usually from autocorrect when pasting; retype it as `--` |
+| The firewall probe reports `FAIL SNYK_DF_TOKEN looks like a real token` | Expected when the token was passed with `-e`; the other checks still apply. Use the custom secret to keep the real token out of the sandbox |
